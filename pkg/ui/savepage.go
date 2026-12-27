@@ -655,6 +655,7 @@ type pageEdit struct {
 	textHeld       bool
 	heldStart      int
 	prepared       *PreparedSave
+	pending        <-chan saveCompletion
 	removePath     string
 	confirmTop     int
 	listFocus      bool

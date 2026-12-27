@@ -1403,6 +1403,7 @@ func (a *App) step(in appInput, now time.Time) (exit bool) {
 	}()
 	defer func() {
 		if exit {
+			a.flow.flushPendingSave()
 			a.FlushBackground()
 			if a.pollTimedAutosave(true, in.Unfocused) {
 				exit = false
@@ -5106,6 +5107,7 @@ func (a *App) Run() error {
 	ebiten.SetWindowClosingHandled(true)
 	defer ebiten.SetWindowClosingHandled(false)
 	ebiten.SetWindowTitle(a.title)
+	a.flow.saveDialogSeams.startBackground()
 	a.clicks.read = systemclick.Read
 	a.repeat.Read = systemclick.KeyRepeat
 	w, h := monitorSize()

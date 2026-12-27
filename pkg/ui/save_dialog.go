@@ -27,6 +27,9 @@ const (
 func (a *App) SetSaveDialogSeams(seams SaveDialogSeams) {
 	if a != nil && a.flow != nil {
 		a.flow.saveDialogSeams = seams
+		if v, ok := a.flow.openPage(); ok {
+			v.ui.deleteHints = nil
+		}
 	}
 }
 
@@ -346,6 +349,9 @@ var blockedStates = [...]controlState{blockedDisabled: {disabled: true}, blocked
 // controlState is control c's state: free while it has something to act on,
 // else the state the page's blocked rule gives it.
 func (f *flow) controlState(v pageView, c saveControl) controlState {
+	if v.edit.pending != nil {
+		return controlState{disabled: c != saveCancelControl}
+	}
 	if !f.controlBlocked(v, c) {
 		return controlState{}
 	}
