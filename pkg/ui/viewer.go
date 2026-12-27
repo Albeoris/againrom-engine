@@ -306,6 +306,8 @@ type Viewer struct {
 	// the standalone summary keeps answering the question it answers today
 	// rather than reporting an index nobody selected.
 	anim              *terrain.Ticker
+	autocastAnim      *terrain.Ticker
+	resetMapClock     bool
 	speedIndex        int
 	animate           bool
 	ownArt            bool // see SetOwnArt
@@ -1627,6 +1629,7 @@ func NewViewerWithStatics(title string, g terrain.Grid, set *terrain.Tileset, st
 	if set == nil {
 		return nil, errNilTileset
 	}
+	defaultPeriod := terrain.SpeedIndexPeriod(terrain.DefaultSpeedIndex)
 	v := &Viewer{
 		fps:                  new(fpsMeter),
 		wheelZoomPercent:     WheelZoomPercent,
@@ -1650,7 +1653,8 @@ func NewViewerWithStatics(title string, g terrain.Grid, set *terrain.Tileset, st
 		// Water animates by default at the speed index map load selects, as the
 		// game does (TERR-ANIM-008/009) — the game's own truncated millisecond
 		// widened to the clock's unit, never a microsecond quotient of its own.
-		anim:              terrain.NewTicker(terrain.SpeedIndexPeriod(terrain.DefaultSpeedIndex)),
+		anim:              terrain.NewTicker(defaultPeriod),
+		autocastAnim:      terrain.NewTicker(defaultPeriod),
 		speedIndex:        terrain.DefaultSpeedIndex,
 		animate:           true,
 		showStaticArt:     art,
@@ -2339,7 +2343,7 @@ func (v *Viewer) SetCadenceMode(periodUS int, unpaced, reset bool) int {
 	v.anim.SetPeriod(periodUS)
 	if reset || v.unpaced && !unpaced {
 		v.anim.ResetPhase()
-		v.last = time.Time{}
+		v.resetMapClock = true
 	}
 	v.unpaced = unpaced
 	return v.anim.Period()
@@ -3105,33 +3109,26 @@ func (v *Viewer) stepUnderPage(now time.Time) {
 	v.stepAmbient(now)
 }
 
-// advanceAnimation updates the wall baseline even while its accumulator is held.
-// Player pause retains count and remainder through the first resumed sample,
-// so an unsampled pause tail cannot become a burst of ticks. A popup or disabled
-// animation also consumes its wall span. The first paced call sets the baseline;
-// later running calls feed whole microseconds, dropping the sub-microsecond tail.
+// Both clocks consume pauses through the first resumed sample. Only the map
+// clock changes rate or drops its next interval on a cadence reset.
 func (v *Viewer) advanceAnimation(now time.Time) {
 	held := v.playerPaused || v.animationPaused
 	v.animationPaused = v.playerPaused
-	if v.unpaced {
-		// The unpaced owner loop has no deadline test. Updating last still
-		// consumes the real-time span so a later paced restore owes none of it.
-		v.last = now
-		if v.animate && !v.windowHolds() && !held {
-			v.anim.AdvanceOne()
-		}
-		return
-	}
-	if v.last.IsZero() {
-		v.last = now
-		return
-	}
-	elapsed := now.Sub(v.last)
-	v.last = now
+	last, resetMap := v.last, v.resetMapClock
+	v.last, v.resetMapClock = now, false
 	if !v.animate || v.windowHolds() || held {
 		return
 	}
-	v.anim.AdvanceMicros(int(elapsed / time.Microsecond))
+	var elapsedUS int
+	if !last.IsZero() {
+		elapsedUS = int(now.Sub(last) / time.Microsecond)
+	}
+	v.autocastAnim.AdvanceMicros(elapsedUS)
+	if v.unpaced {
+		v.anim.AdvanceOne()
+	} else if !resetMap {
+		v.anim.AdvanceMicros(elapsedUS)
+	}
 }
 
 // panIntent resolves this tick's pan from the keyboard and the cursor's proximity

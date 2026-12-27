@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"testing"
 	"time"
+
+	"againrom/pkg/render/terrain"
 )
 
 // acBook is sbBook with the second entry already on autocast, which is the
@@ -225,7 +227,7 @@ func TestTheAutocastKeyIsNotAlsoAPan(t *testing.T) {
 
 // TestOnlyAnAutocastingCellCarriesTheDashedBorderAndItsDashesTravel is AC-11's
 // two halves: the mark is on the autocasting cell and on no other, and two
-// frames one ambient step apart draw the dashes in different places.
+// frames one step apart draw the dashes in different places.
 func TestOnlyAnAutocastingCellCarriesTheDashedBorderAndItsDashesTravel(t *testing.T) {
 	a := spellbookTestApp(t)
 	v := a.flow.viewer
@@ -259,10 +261,57 @@ func TestOnlyAnAutocastingCellCarriesTheDashedBorderAndItsDashesTravel(t *testin
 		}
 	}
 
-	// And the dashes travel: one ambient step moves them.
+	// And the dashes travel: one step moves them.
 	moved := composeSpellBar(nil, v.font, acBook(6), 0, bar, cols, 1)
 	if sameCell(marked, moved, cells[1].Sub(bar.Min)) {
-		t.Error("two frames one ambient step apart draw the dashes in the same place")
+		t.Error("two frames one step apart draw the dashes in the same place")
+	}
+}
+
+func TestAutocastBorderKeepsItsRateAcrossGameSpeeds(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		rung    int
+		unpaced bool
+	}{
+		{"slow", terrain.CadenceRungMin, false},
+		{"normal", terrain.DefaultCadenceRung, false},
+		{"fast", terrain.CadenceRungMax, false},
+		{"unpaced", terrain.DefaultCadenceRung, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := spellbookTestApp(t).flow.viewer
+			v.SetEntities(sbEntities())
+			v.sel = selection{sbUnitID}
+			v.SetSpellbook(sbUnitID, acBook(6))
+			bar, cols, ok := v.spellbookBar()
+			if !ok {
+				t.Fatal("spellbook is hidden")
+			}
+			cell := bookCellRects(bar, cols)[1].Sub(bar.Min)
+			v.SetCadenceMode(terrain.CadencePeriod(tc.rung), tc.unpaced, false)
+			start := time.Unix(1_700_000_000, 0)
+			check := func(ms, phase int) {
+				t.Helper()
+				v.advanceAnimation(start.Add(time.Duration(ms) * time.Millisecond))
+				want := composeSpellBar(nil, v.font, acBook(6), 0, bar, cols, phase)
+				if !sameCell(v.spellbookImage(bar, cols), want, cell) {
+					t.Fatalf("at %d ms want autocast border phase %d", ms, phase)
+				}
+			}
+			check(0, 0)
+			check(61, 0)
+			check(62, 1)
+			check(217, 3)
+			v.SetCadenceMode(terrain.CadencePeriod(terrain.DefaultCadenceRung), false, true)
+			check(248, 4)
+			check(278, 4)
+			v.setPlayerPaused(true)
+			check(2000, 4)
+			v.setPlayerPaused(false)
+			check(3000, 4)
+			check(3032, 5)
+		})
 	}
 }
 
