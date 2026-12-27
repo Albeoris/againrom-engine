@@ -93,41 +93,108 @@ func (f *FrontEnd) ConfigureSaveSeams(app *ui.App, store SaveStore, original Ori
 		queue.wait()
 		return list(dir)
 	}
-	prepare := seams.Prepare
 	prepareDelete := seams.PrepareDelete
 	seams.PrepareDelete = func(dir, name string) (func() error, error) {
 		queue.wait()
 		return prepareDelete(dir, name)
 	}
+	withDirectory := func(dir string, prepared ui.PreparedSave) ui.PreparedSave {
+		if commit := prepared.Commit; commit != nil {
+			prepared.Commit = func(overwrite bool) ([]string, error) {
+				queue.wait()
+				paths, err := commit(overwrite)
+				if err == nil {
+					current.Dir = dir
+				}
+				return paths, err
+			}
+		}
+		return prepared
+	}
+	prepare := seams.Prepare
 	seams.Prepare = func(request ui.SaveRequest) (ui.PreparedSave, error) {
 		queue.wait()
 		prepared, err := prepare(request)
-		if err != nil || request.Admission {
-			return prepared, err
+		return withDirectory(request.Directory, prepared), err
+	}
+	begin := seams.Begin
+	seams.Begin = func(request ui.SaveRequest) (ui.SavePreparation, error) {
+		queue.wait()
+		work, err := begin(request)
+		if err != nil {
+			return nil, err
 		}
-		commit := prepared.Commit
-		prepared.Commit = func(overwrite bool) ([]string, error) {
-			queue.wait()
-			paths, err := commit(overwrite)
-			if err == nil {
-				current.Dir = request.Directory
-			}
-			return paths, err
-		}
-		return prepared, nil
+		return func() (ui.PreparedSave, error) {
+			prepared, err := work()
+			return withDirectory(request.Directory, prepared), err
+		}, nil
 	}
 	app.SetSaveDialogSeams(seams)
 }
 
 func (f *FrontEnd) SaveDialogSeams(store SaveStore, original OriginalStore, observers ...func(string, Snapshot)) ui.SaveDialogSeams {
+	g, book := f.savedGame(), f.Words.Engine
 	fences := []string{original.Dir}
 	if f.Archives != nil {
 		fences = append(fences, f.Archives.Root)
 	}
+	begin := func(request ui.SaveRequest, background bool) (ui.SavePreparation, error) {
+		if request.Format != ui.SaveSAV {
+			return nil, fmt.Errorf("save format must be SAV")
+		}
+		name, err := namedSaveBase(request.Name)
+		if err != nil {
+			return nil, f.playerSaveError(err)
+		}
+		if _, err := namedSaveDirectory(request.Directory, fences, store.profile); err != nil {
+			return nil, f.playerSaveError(err)
+		}
+		label := request.Label
+		if label == "" {
+			label = string(name)
+		}
+
+		// Restore tentative pruning before returning to the UI (SAV-1251).
+		// Only Commit prunes the live world permanently.
+		var work ui.SavePreparation
+		err = f.captureSave(captureTentative, request.OnMap, func(s Snapshot, _ string) error {
+			notifySaveCapture(observers, "f2", s)
+			view := f
+			if background {
+				view, s = f.detachedExporter(s)
+			}
+			work = func() (ui.PreparedSave, error) {
+				raw, notice, err := view.playerMissionSave(s, label)
+				if err != nil {
+					return ui.PreparedSave{}, view.playerSaveError(err)
+				}
+				prepared, err := prepareDialogFiles(request, name, raw, store.profile, fences)
+				if err != nil {
+					return ui.PreparedSave{}, view.playerSaveError(err)
+				}
+				prepared.Notice = notice
+				commit := prepared.Commit
+				prepared.Commit = func(overwrite bool) ([]string, error) {
+					paths, err := commit(overwrite && !request.NewSlot)
+					if err == nil {
+						_ = f.captureSave(captureCommitted, request.OnMap, nil)
+					}
+					return paths, f.playerSaveError(err)
+				}
+				return prepared, nil
+			}
+			if !background {
+				prepared, err := work()
+				work = func() (ui.PreparedSave, error) { return prepared, err }
+			}
+			return nil
+		})
+		return work, f.playerSaveError(err)
+	}
 	return ui.SaveDialogSeams{Directory: store.Dir,
 		List: func(dir string) (ui.SaveDirectory, error) {
-			out, err := listSaveDirectory(dir, fences, store.Selector, f.savedGame(), store.profile)
-			out.Entries = nameUnread(out.Entries, f.Words.Engine)
+			out, err := listSaveDirectory(dir, fences, store.Selector, g, store.profile)
+			out.Entries = nameUnread(out.Entries, book)
 			return out, err
 		},
 		CanDelete: func(dir, name string) bool {
@@ -137,78 +204,47 @@ func (f *FrontEnd) SaveDialogSeams(store SaveStore, original OriginalStore, obse
 		PrepareDelete: func(dir, name string) (func() error, error) {
 			return prepareLoadDelete(dir, saveDialogDeleteToken(name), fences, store.profile)
 		},
+		Begin: func(request ui.SaveRequest) (ui.SavePreparation, error) {
+			return begin(request, true)
+		},
 		Prepare: func(request ui.SaveRequest) (ui.PreparedSave, error) {
 			if request.Admission {
 				return ui.PreparedSave{}, f.saveAdmission(request)
 			}
-			if request.Format != ui.SaveSAV {
-				return ui.PreparedSave{}, fmt.Errorf("save format must be SAV")
-			}
-			name, err := namedSaveBase(request.Name)
+			work, err := begin(request, false)
 			if err != nil {
-				return ui.PreparedSave{}, f.playerSaveError(err)
+				return ui.PreparedSave{}, err
 			}
-			if _, err := namedSaveDirectory(request.Directory, fences, store.profile); err != nil {
-				return ui.PreparedSave{}, f.playerSaveError(err)
-			}
-			label := request.Label
-			if label == "" {
-				label = string(name)
-			}
-			// The file is built from the pruned lists, but the live World is
-			// pruned only when the file is written (SAV-1251): a cancelled
-			// overwrite must leave the World and its hash as they were.
-			var raw []byte
-			var notice string
-			err = f.captureSave(captureTentative, request.OnMap, func(s Snapshot, _ string) error {
-				notifySaveCapture(observers, "f2", s)
-				var err error
-				raw, notice, err = f.playerMissionSave(s, label)
-				return err
-			})
-			if err != nil {
-				return ui.PreparedSave{}, f.playerSaveError(err)
-			}
-			// A state that does not fit SAV is SAVX whatever the name says.
-			ext := saveExtOf(raw)
-			own, ok := savename.Of(request.Name)
-			oldExt := filepath.Ext(request.Name)
-			if !ok {
-				own, oldExt = savename.Original, savename.Original
-			}
-			// The file of the chosen save changes its extension with the
-			// state. The old one goes once the new one stands, and a file that
-			// has the new name already is another save and stays.
-			var retire string
-			if request.NewSlot {
-				if saveFileAt(request.Directory, string(name), savename.Extensions()...) {
-					name = validatedSaveName(freeSaveBase(request.Directory, string(name), nil))
-				}
-			} else if own == ext {
-				ext = oldExt
-			} else {
-				retire = string(name) + oldExt
-				if saveFileAt(request.Directory, string(name), ext) {
-					name = validatedSaveName(freeSaveBase(request.Directory, string(name), nil))
-				}
-			}
-			payloads := []namedSavePayload{{ext, raw}}
-			prepared, err := prepareOwnedNamedSave(request.Directory, name, payloads, retire, fences, nil, nil, store.profile)
-			if err != nil {
-				return prepared, f.playerSaveError(err)
-			}
-			prepared.Notice = notice
-			if commit := prepared.Commit; commit != nil {
-				prepared.Commit = func(overwrite bool) ([]string, error) {
-					paths, err := commit(overwrite && !request.NewSlot)
-					if err == nil {
-						_ = f.captureSave(captureCommitted, request.OnMap, nil)
-					}
-					return paths, f.playerSaveError(err)
-				}
-			}
-			return prepared, nil
+			return work()
 		}}
+}
+
+func prepareDialogFiles(request ui.SaveRequest, name validatedSaveName, raw []byte, profile *runtimeProfileAccess, fences []string) (ui.PreparedSave, error) {
+	// A state that does not fit SAV is SAVX whatever the name says.
+	ext := saveExtOf(raw)
+	own, ok := savename.Of(request.Name)
+	oldExt := filepath.Ext(request.Name)
+	if !ok {
+		own, oldExt = savename.Original, savename.Original
+	}
+	// The file of the chosen save changes its extension with the
+	// state. The old one goes once the new one stands, and a file that
+	// has the new name already is another save and stays.
+	var retire string
+	if request.NewSlot {
+		if saveFileAt(request.Directory, string(name), savename.Extensions()...) {
+			name = validatedSaveName(freeSaveBase(request.Directory, string(name), nil))
+		}
+	} else if own == ext {
+		ext = oldExt
+	} else {
+		retire = string(name) + oldExt
+		if saveFileAt(request.Directory, string(name), ext) {
+			name = validatedSaveName(freeSaveBase(request.Directory, string(name), nil))
+		}
+	}
+	payloads := []namedSavePayload{{ext, raw}}
+	return prepareOwnedNamedSave(request.Directory, name, payloads, retire, fences, nil, nil, profile)
 }
 
 func notifySaveCapture(observers []func(string, Snapshot), route string, captured Snapshot) {

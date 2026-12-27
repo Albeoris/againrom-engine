@@ -622,6 +622,8 @@ func (f *flow) openListPage(back Screen, role *listRole) {
 	v.ui.mismatch, v.ui.closed = nil, nil
 	v.ui.connect.stage, v.ui.renaming = connectClosed, false
 	v.ui.sheet = characterSheetCache{}
+	v.ui.deleteHints = nil
+	v.edit.pending = nil
 	v.edit.prepared, v.edit.removePath = nil, ""
 	v.ui.place = pointerPlace{}
 	if !role.named {

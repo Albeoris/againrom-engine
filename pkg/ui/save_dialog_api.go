@@ -40,7 +40,13 @@ type PreparedSave struct {
 	Commit          func(overwrite bool) ([]string, error)
 }
 
+// Begin captures on the frame thread. SavePreparation builds detached output
+// on a worker. Only the frame thread may confirm and commit it.
+type SavePreparation func() (PreparedSave, error)
+
 type SaveDialogSeams struct {
+	background    bool
+	Begin         func(SaveRequest) (SavePreparation, error)
 	Directory     string
 	List          func(directory string) (SaveDirectory, error)
 	Prepare       func(SaveRequest) (PreparedSave, error)
