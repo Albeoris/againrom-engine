@@ -125,12 +125,10 @@ const (
 // brought to the nearest one inside it and never refused, exactly as the
 // shipped index clamp treats an index outside the table.
 //
-// The ceiling is four times the highest rate asked for: unbounded, the period
-// falls to zero and the accumulator has nothing to divide by, while at 1024 the
-// truncated microsecond period is still within 0.1% of the rate it names.
+// Each extension step doubles the fastest shipped rate.
 const (
 	RateMin = 1
-	RateMax = 1024
+	RateMax = 4096
 )
 
 // speedTPS maps a clamped speed index to logic ticks per second.
@@ -180,30 +178,14 @@ func ClampRate(rate int) int {
 // A rate of ours is not a number the game ever held, so it inherits none of the
 // game's millisecond truncation and is carried to the microsecond instead:
 // 1000000/256 is 3906 us and runs at 256.0, where 1000/256 is 3 ms and runs at
-// 333. Over the whole range the truncated period is at worst 0.0962% fast.
+// 333. The top two periods are 488 and 244 us.
 func RatePeriod(rate int) int { return microsPerSecond / ClampRate(rate) }
 
 // RateOf is RatePeriod READ BACKWARDS: the whole number of ticks a second a
 // clock holding this period is running at, clamped into the same range.
 //
-// It lives HERE, on the line under its forward twin, and that position is the
-// whole mechanism: a period and a rate are two readings of one quantity, and an
-// inverse written anywhere else is a second arithmetic to keep in step with this
-// file's. Nothing is added to Ticker for it — that type holds ONE quantity and
-// no notion of where it came from, deliberately, so that it cannot come to
-// disagree with itself about what it is doing, and a rate field on it would be
-// exactly the second nominal identity that doc refuses.
-//
-// It is TOTAL over every int, by the same clamps its twin uses: a period below
-// one microsecond is the shortest a Ticker will hold, and the quotient is
-// brought into range rather than refused.
-//
-// THE ROUND TRIP IS EXACT, and it is checked exhaustively rather than argued:
-// RateOf(RatePeriod(r)) == ClampRate(r) for every one of the 1024 rates in
-// range and for inputs past both ends. That is not a general property of
-// truncating division composed with itself — it holds because the range's top
-// is far below the dividend's square root — so it is pinned by a test that
-// walks the whole domain, not by this paragraph.
+// Above 1024 several rates can share a whole microsecond period.
+// Prefer the ladder's nominal rate when the period matches a rung.
 //
 // A period that is NOT one of RatePeriod's outputs still answers: the game's own
 // speed-index periods reach this function whenever a map is freshly opened, and
@@ -213,6 +195,12 @@ func RatePeriod(rate int) int { return microsPerSecond / ClampRate(rate) }
 func RateOf(periodUS int) int {
 	if periodUS < minPeriodUS {
 		periodUS = minPeriodUS
+	}
+	if periodUS < cadencePeriods[CadenceShippedHi] {
+		rung := CadenceRung(periodUS)
+		if cadencePeriods[rung] == periodUS {
+			return fastCadenceRate(rung)
+		}
 	}
 	return ClampRate(microsPerSecond / periodUS)
 }
@@ -234,9 +222,7 @@ func SpeedIndexPeriod(speedIndex int) int { return TickMillis(speedIndex) * micr
 //
 // Below and above the table the ladder is OURS, and it is reached only PAST the
 // ends of the shipped set: the halvings from the table's slowest speed down to
-// RateMin and the doublings from its fastest up to RateMax. The range is 0041's
-// unchanged; what moved is that it now extends the shipped set instead of
-// standing in for it.
+// RateMin and the doublings from its fastest up to RateMax.
 //
 // THAT SHAPE IS THE SEAM. The limit the decode implies is nine settings from 8
 // to 32 ticks a second; lifting it is these two spans, named, bounded, and
@@ -245,11 +231,6 @@ func SpeedIndexPeriod(speedIndex int) int { return TickMillis(speedIndex) * micr
 // a rate of our model could not land on 62000 us at all, so one press of `+`
 // moved a freshly opened map off the game's own cadence and no sequence of
 // presses brought it back.
-//
-// A step of one across the extension would not be a control — 0041's own
-// objection to stepping a rate by one, and it still holds at 1024 — so the
-// extension keeps that ladder's doubling while the shipped span keeps the
-// game's own table.
 const (
 	// CadenceRungMin and CadenceRungMax bound the ladder. A rung outside is
 	// brought to the nearest one inside and never refused, exactly as an index
@@ -261,14 +242,11 @@ const (
 	// our extension, and how far outside is the rung's distance from whichever
 	// end it left.
 	//
-	// The three rungs below are 8 -> 4 -> 2 -> 1 ticks a second and the five
-	// above are 32 -> 64 -> ... -> 1024, which is what makes the ladder's two
-	// ends exactly RateMin and RateMax. Those two identities are pinned by a
-	// test against speedTPS and the rate bounds, not trusted here.
+	// Three halvings reach RateMin and seven doublings reach RateMax.
 	CadenceShippedLo = 3
 	CadenceShippedHi = CadenceShippedLo + SpeedIndexMax
 
-	CadenceRungMax = CadenceShippedHi + 5
+	CadenceRungMax = CadenceShippedHi + 7
 
 	// DefaultCadenceRung is the normal ladder position corresponding exactly
 	// to the game's shipped default speed index. UI startup and the local
@@ -282,6 +260,10 @@ const (
 // CadenceRung invert it.
 var cadencePeriods = buildCadenceLadder()
 
+func fastCadenceRate(rung int) int {
+	return speedTPS[SpeedIndexMax] << uint(rung-CadenceShippedHi)
+}
+
 func buildCadenceLadder() [CadenceRungMax + 1]int {
 	var l [CadenceRungMax + 1]int
 	for r := CadenceRungMin; r < CadenceShippedLo; r++ {
@@ -291,7 +273,7 @@ func buildCadenceLadder() [CadenceRungMax + 1]int {
 		l[CadenceShippedLo+i] = SpeedIndexPeriod(i)
 	}
 	for r := CadenceShippedHi + 1; r <= CadenceRungMax; r++ {
-		l[r] = RatePeriod(speedTPS[SpeedIndexMax] << uint(r-CadenceShippedHi))
+		l[r] = RatePeriod(fastCadenceRate(r))
 	}
 	return l
 }

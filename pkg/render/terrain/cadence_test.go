@@ -6,10 +6,10 @@ import (
 	"againrom/pkg/render/terrain"
 )
 
-// theLadder is the whole ladder, by hand: seventeen periods in microseconds,
+// theLadder is the whole ladder, by hand: nineteen periods in microseconds,
 // slowest first, and whether each is one of the game's own nine settings.
 //
-// The three at the top and the five at the bottom are OURS — the halvings below
+// The three at the top and the seven at the bottom are OURS — the halvings below
 // the shipped table's slowest speed and the doublings above its fastest. The
 // nine between them are the game's, and 62000 rather than 62500 at rung 7 is the
 // whole point of the story: that is the shipped 1000/16 = 62 ms widened, the
@@ -37,6 +37,8 @@ var theLadder = []struct {
 	{14, 3_906, 256, -1},
 	{15, 1_953, 512, -1},
 	{16, 976, 1024, -1},
+	{17, 488, 2048, -1},
+	{18, 244, 4096, -1},
 }
 
 // TestTheLadderIsTheShippedTableWithTwoDisclosedExtensions — 0061 SC-1
@@ -125,7 +127,7 @@ func TestTheLadderIsStrictlyDecreasingAndEndsAtTheRateBounds(t *testing.T) {
 }
 
 // TestCadenceRungRoundTripsEveryRung — 0061 SC-2 (AC-3): the whole domain,
-// not a sample. Seventeen rungs is small enough to walk, and the property is
+// not a sample. Nineteen rungs is small enough to walk, and the property is
 // not a general fact about the two functions — it holds because the ladder
 // is strictly decreasing — so it is measured.
 func TestCadenceRungRoundTripsEveryRung(t *testing.T) {
@@ -154,7 +156,7 @@ func TestCadenceRungIsTotalPastBothEnds(t *testing.T) {
 			t.Errorf("CadenceRung(%d us) = %d, want the slow end %d", p, got, terrain.CadenceRungMin)
 		}
 	}
-	for _, p := range []int{975, 1, 0, -7} {
+	for _, p := range []int{terrain.CadencePeriod(terrain.CadenceRungMax) - 1, 1, 0, -7} {
 		if got := terrain.CadenceRung(p); got != terrain.CadenceRungMax {
 			t.Errorf("CadenceRung(%d us) = %d, want the fast end %d", p, got, terrain.CadenceRungMax)
 		}
@@ -162,8 +164,10 @@ func TestCadenceRungIsTotalPastBothEnds(t *testing.T) {
 	// A period BETWEEN two rungs answers with the first rung at least as fast as
 	// it, and is not thereby claimed to be that rung: 62500 is our old rate
 	// model's 16/s, and it is on no rung at all.
-	if got := terrain.CadenceRung(62_500); got != 7 {
-		t.Errorf("CadenceRung(62500 us) = %d, want 7", got)
+	for _, c := range []struct{ period, rung int }{{62_500, 7}, {975, 17}, {487, 18}} {
+		if got := terrain.CadenceRung(c.period); got != c.rung {
+			t.Errorf("CadenceRung(%d us) = %d, want %d", c.period, got, c.rung)
+		}
 	}
 	if _, ok := terrain.SpeedIndexOf(62_500); ok {
 		t.Error("62500 us is reported as one of the game's own speeds; it is our rate model's 16/s and no rung")

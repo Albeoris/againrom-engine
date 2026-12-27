@@ -6,21 +6,14 @@ import (
 	"againrom/pkg/render/terrain"
 )
 
-// TestRateOfRoundTripsEveryRateInRange — 0060 SC-3: the whole domain,
-// walked, not argued.
-//
-// RateOf(RatePeriod(r)) == ClampRate(r) is NOT a general fact about truncating
-// division composed with itself: floor(N/floor(N/r)) can exceed r once r grows
-// past sqrt(N), and the readout's rate line rests on it holding for every rate
-// this project can reach. sqrt(1000000) is 1000 and the ceiling is 1024, so the
-// range ends 24 rates INSIDE the region where the identity stops being
-// automatic. That is close enough that the only honest check is the exhaustive
-// one, and it costs 1024 divisions.
+// The clock stores whole microseconds. Preserve exact ladder rates
+// and the period of every request in the expanded range.
 func TestRateOfRoundTripsEveryRateInRange(t *testing.T) {
 	for r := terrain.RateMin; r <= terrain.RateMax; r++ {
-		if got := terrain.RateOf(terrain.RatePeriod(r)); got != r {
-			t.Errorf("RateOf(RatePeriod(%d)) = %d, want %d (period %d us)",
-				r, got, r, terrain.RatePeriod(r))
+		period := terrain.RatePeriod(r)
+		got := terrain.RateOf(period)
+		if r <= 1024 && got != r || r <= 2048 && (got < r || got > r+4) || terrain.RatePeriod(got) != period {
+			t.Errorf("rate %d at %d us read back as %d at %d us", r, period, got, terrain.RatePeriod(got))
 		}
 	}
 }
@@ -32,7 +25,7 @@ func TestRateOfRoundTripsEveryRateInRange(t *testing.T) {
 func TestRateOfIsTotalPastBothEnds(t *testing.T) {
 	for _, c := range []struct{ rate, want int }{
 		{-5, terrain.RateMin}, {0, terrain.RateMin},
-		{2048, terrain.RateMax}, {5000, terrain.RateMax}, {1 << 20, terrain.RateMax},
+		{2048, 2048}, {4096, terrain.RateMax}, {5000, terrain.RateMax}, {1 << 20, terrain.RateMax},
 	} {
 		if got := terrain.RateOf(terrain.RatePeriod(c.rate)); got != c.want {
 			t.Errorf("RateOf(RatePeriod(%d)) = %d, want the clamped %d", c.rate, got, c.want)
