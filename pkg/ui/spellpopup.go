@@ -53,10 +53,7 @@ const (
 	autocastDashOn  = 3
 	autocastDashOff = 3
 
-	// autocastDashStep is how many pixels the pattern travels per ambient
-	// animation step. One pixel a step turns the border at the speed the rest
-	// of the ambient picture animates at, which is what makes the mark stop
-	// when the player pauses and slow when he slows the game down.
+	// Pixels per fixed spellbook tick.
 	autocastDashStep = 1
 )
 
@@ -67,19 +64,8 @@ const (
 // is the intended reading: they are two statements about the same cell.
 var autocastDashColor = spellbookSelected
 
-// drawAutocastBorder paints the rotating dashed outline around one cell.
-// phase is the ambient animation count; the pattern's origin is
-// phase*autocastDashStep pixels along the perimeter, so two frames one
-// ambient step apart draw the dashes in different places and a frame with
-// the animation stopped draws them in the same place twice.
-//
-// IT WALKS THE PERIMETER AS ONE CLOSED PATH — top edge left to right, right
-// edge top to bottom, bottom edge right to left, left edge bottom to top — so
-// the dashes travel CLOCKWISE around the cell rather than each edge running its
-// own independent pattern, which would read as four blinking sides.
-//
-// A box with no interior draws nothing, which is what keeps a bar squeezed to
-// nothing by a small window from panicking rather than simply showing no mark.
+// drawAutocastBorder moves the dashes clockwise along a single closed path.
+// A shared phase keeps the pattern continuous across the corners.
 func drawAutocastBorder(dst *image.RGBA, box image.Rectangle, phase int, c color.RGBA) {
 	if dst == nil || box.Dx() < 2 || box.Dy() < 2 {
 		return
