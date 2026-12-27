@@ -282,6 +282,17 @@ func TestGameOptionsSpeedSliderIsStagedAndStepsLevels(t *testing.T) {
 	if a.flow.rung != 7 || !a.flow.stopped {
 		t.Fatal("OK did not pause while preserving the resume rung", a.flow.rung, a.flow.stopped)
 	}
+	reopenMenu(a)
+	if err := a.HeadlessGameMenuAction("game-options"); err != nil {
+		t.Fatal(err)
+	}
+	press(track.Max.X - 25)
+	if err := a.HeadlessGameMenuAction("page-return"); err != nil {
+		t.Fatal(err)
+	}
+	if a.flow.rung != 13 || a.flow.stopped || a.flow.cadencePreference() != 13 {
+		t.Fatalf("slider maximum selected rung %d, stopped %v, stored %d, want running at 128 ticks/s", a.flow.rung, a.flow.stopped, a.flow.cadencePreference())
+	}
 }
 
 // TestEnterPressesOKInTheFirstGamesOptions: Enter over a focused check box

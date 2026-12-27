@@ -1505,6 +1505,26 @@ func TestAStoppedWorldRunsNoTickAndResumesWithExactlyOne(t *testing.T) {
 	}
 }
 
+func TestPacedTopSpeedDoublesWorldTicksAndBoundsStalls(t *testing.T) {
+	base := time.Unix(0, 0)
+	for _, tc := range []struct{ rung, want int }{{16, 16}, {17, 32}, {18, 64}} {
+		mw := cadenceWorld(t, terrain.CadencePeriod(tc.rung), base)
+		now := base.Add(15_625 * time.Microsecond)
+		if n, _ := mw.paceTo(now); n != tc.want || mw.world.Tick() != uint64(tc.want) {
+			t.Fatalf("rung %d ran %d ticks, world tick %d, want %d", tc.rung, n, mw.world.Tick(), tc.want)
+		}
+		if tc.rung == terrain.CadenceRungMax {
+			now = now.Add(time.Second)
+			if n, _ := mw.paceTo(now); n != terrain.RelightPeriodMinutes*terrain.SubTicksPerMinute-1 {
+				t.Fatalf("top speed ran %d ticks after a stall", n)
+			}
+			if n, _ := mw.paceTo(now.Add(244 * time.Microsecond)); n != 1 {
+				t.Fatalf("the next tick carried debt from the stall, got %d ticks", n)
+			}
+		}
+	}
+}
+
 // TestOnePacedCallIsBoundedByASpanOfWorldTimeAndOwesNothing — 0041 SC-6
 // (AC-6): one paced call runs the bound's worth of WORLD TIME and no more,
 // the same span at every rate the bound is longer than a tick at; at least

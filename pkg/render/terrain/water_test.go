@@ -367,7 +367,7 @@ func TestTickerConservesTime(t *testing.T) {
 		{"speed index 8", terrain.SpeedIndexPeriod(8)},
 		{"rate 1", terrain.RatePeriod(1)},
 		{"rate 256", terrain.RatePeriod(256)},
-		{"rate 1024", terrain.RatePeriod(terrain.RateMax)},
+		{"fastest rate", terrain.RatePeriod(terrain.RateMax)},
 	}
 	for _, p := range periods {
 		tk := terrain.NewTicker(p.period)
@@ -387,10 +387,10 @@ func TestTickerConservesTime(t *testing.T) {
 }
 
 // TestRatePeriodIsTheExactMicrosecondQuotient - 0041 SC-1 (AC-1): the rate
-// model's period is 1000000/rate truncated, over a rate brought into 1..1024
+// model's period is 1000000/rate truncated, over a rate brought into 1..4096
 // rather than refused.
 //
-// The three pinned quotients are written as literals with their arithmetic
+// The pinned quotients are written as literals with their arithmetic
 // beside them, never as microsPerSecond/rate recomputed here: a test that
 // re-derived the expression would agree with any dividend the implementation
 // happened to hold, including the millisecond one this story replaces.
@@ -399,6 +399,8 @@ func TestRatePeriodIsTheExactMicrosecondQuotient(t *testing.T) {
 		{1, 1_000_000}, // 1000000/1
 		{256, 3_906},   // 1000000/256 = 3906.25
 		{1024, 976},    // 1000000/1024 = 976.5625
+		{2048, 488},
+		{4096, 244},
 	} {
 		if got := terrain.RatePeriod(c.rate); got != c.want {
 			t.Errorf("RatePeriod(%d) = %d us, want %d", c.rate, got, c.want)
@@ -407,8 +409,8 @@ func TestRatePeriodIsTheExactMicrosecondQuotient(t *testing.T) {
 
 	// The bounds are ours and the clamp is total: outside is brought inside,
 	// never refused, and the period that comes back is the boundary rate's own.
-	if terrain.RateMin != 1 || terrain.RateMax != 1024 {
-		t.Fatalf("the rate range is %d..%d, want 1..1024", terrain.RateMin, terrain.RateMax)
+	if terrain.RateMin != 1 || terrain.RateMax != 4096 {
+		t.Fatalf("the rate range is %d..%d, want 1..4096", terrain.RateMin, terrain.RateMax)
 	}
 	for _, c := range []struct{ rate, want int }{
 		{-5, terrain.RateMin}, {0, terrain.RateMin}, {5000, terrain.RateMax},
@@ -433,9 +435,7 @@ func TestRatePeriodIsTheExactMicrosecondQuotient(t *testing.T) {
 // the caller asked for. The two out-of-range values are driven the same way and
 // must fire exactly what the boundary rates fired.
 //
-// 969 is in the table because it is the worst case in the whole range: 1031 us
-// against a true 1031.99, 0.0929% fast. A rate model that missed the ceiling by
-// more than a tenth of a percent would show up there first.
+// Include both ends of the final doubling and the old worst case at 969.
 func TestRatePeriodKeepsEveryRateWithinATenthOfAPercent(t *testing.T) {
 	const (
 		sliceUS  = 5_000
@@ -456,7 +456,7 @@ func TestRatePeriodKeepsEveryRateWithinATenthOfAPercent(t *testing.T) {
 		return fired
 	}
 
-	for _, rate := range []int{1, 2, 16, 17, 64, 128, 256, 257, 969, 1024} {
+	for _, rate := range []int{1, 2, 16, 17, 64, 128, 256, 257, 969, 1024, 2048, 4096} {
 		fired := drive(rate)
 		want := rate * seconds
 		off := fired - want
