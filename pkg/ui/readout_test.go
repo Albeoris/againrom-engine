@@ -513,11 +513,11 @@ func TestTheReadoutSaysWhichSideOfTheShippedSetItIsOn(t *testing.T) {
 		{62_000, "5/9"}, {50_000, "6/9"}, {41_000, "7/9"}, {35_000, "8/9"},
 		{31_000, "9/9"},
 		{15_625, "EXT +1"}, {7_812, "EXT +2"}, {3_906, "EXT +3"},
-		{1_953, "EXT +4"}, {976, "EXT +5"},
+		{1_953, "EXT +4"}, {976, "EXT +5"}, {488, "EXT +6"}, {244, "EXT +7"},
 
 		// On no rung: our old rate model's 16/s, a period between two shipped
 		// settings, and one faster than the whole ladder.
-		{62_500, "-"}, {40_000, "-"}, {500, "-"},
+		{62_500, "-"}, {40_000, "-"}, {500, "-"}, {200, "-"},
 	} {
 		s := readoutSubject{Readout: Readout{PeriodUS: c.periodUS}}
 		if got := textOf(s, PanelFieldSetting); got != c.want {
@@ -547,7 +547,7 @@ func TestTheReadoutSaysWhichSideOfTheShippedSetItIsOn(t *testing.T) {
 	if !found {
 		t.Error("the shipped readout layout has no setting row")
 	}
-	for _, p := range []int{62_000, 62_500, 976} {
+	for _, p := range []int{62_000, 62_500, 976, 488, 244} {
 		if _, ok := readoutText(readoutSubject{Readout: Readout{PeriodUS: p}}, PanelFieldSetting); !ok {
 			t.Errorf("%d us omits the setting row; every cadence has an answer", p)
 		}

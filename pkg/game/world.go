@@ -2352,11 +2352,7 @@ type walkClock struct {
 // time is DROPPED, never queued for later, so a stall costs world time once
 // instead of a lurch that lasts as long as the stall did.
 //
-// It is a SPAN and no longer a fixed count of four, which was a rate ceiling
-// wearing a stall bound's name: four ticks a call at a 60-per-second front-end
-// is 240 ticks a second whatever period is selected, so every rate this story
-// exists to reach was unreachable while it stood. A span converts to a different
-// count at every period and to the SAME span at all of them.
+// A frame must also stay shorter than a lighting cycle, even at top speed.
 const maxCatchUpMicros = 250_000
 
 // maxCatchUp is how many ticks one paced call may run at the period in force.
@@ -2367,10 +2363,8 @@ const maxCatchUpMicros = 250_000
 // 256 ticks a second, and 1 at rate 1, where the bound is shorter than a single
 // tick and a floor of zero would be a stop nobody asked for.
 func maxCatchUp(periodUS int) int {
-	if n := maxCatchUpMicros / periodUS; n > 1 {
-		return n
-	}
-	return 1
+	const relight = terrain.RelightPeriodMinutes * terrain.SubTicksPerMinute
+	return min(max(1, maxCatchUpMicros/periodUS), relight-1)
 }
 
 func newMapWorld(w *sim.World, sched [][]sim.Command, units *terrain.UnitSet, v *ui.Viewer) *mapWorld {

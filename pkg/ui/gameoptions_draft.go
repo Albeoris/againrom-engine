@@ -7,8 +7,8 @@ import (
 	"againrom/pkg/render/terrain"
 )
 
-// The slider adds player pause before the nine shipped positive speeds.
-const gameSpeedLevels = 9
+// Pause, shipped speeds and two doublings.
+const gameSpeedLevels = terrain.CadenceShippedHi - terrain.CadenceShippedLo + 3
 
 // gameOptionsDraft is the Game Options dialog's local copy of every value it
 // edits (MENU-073, MENU-074). A click changes the draft only. OK writes the

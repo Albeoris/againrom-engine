@@ -421,16 +421,18 @@ func TestReleaseActivePauseOrderedSAVAndResume(t *testing.T) {
 	if !f.live.stopped || !f.live.view.SaveApplication().PlayerPaused || !f.live.unpaced || f.live.clock.Period() != resumePeriod {
 		t.Fatal("installed zero OK did not retain the exact paused resume mode")
 	}
-	openOptions()
-	click(227, 88)
-	for _, action := range []string{"page-return", "return"} {
-		if err := app.HeadlessGameMenuAction(action); err != nil {
-			t.Fatal(err)
+	for _, step := range []struct{ x, rung int }{{207, terrain.DefaultCadenceRung + 1}, {259, terrain.CadenceShippedHi + 1}, {267, terrain.CadenceShippedHi + 2}} {
+		openOptions()
+		click(step.x, 88)
+		for _, action := range []string{"page-return", "return"} {
+			if err := app.HeadlessGameMenuAction(action); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	storedRung, err := (OptionsStore{Path: f.Options.Path}).GameSpeed()
-	if err != nil || storedRung != terrain.DefaultCadenceRung+1 || f.live.view.SaveApplication().PlayerPaused || f.live.unpaced || f.live.clock.Period() != terrain.CadencePeriod(storedRung) || f.live.world.Tick() != optionsTick || !bytes.Equal(optionsBefore, marshalWorld(t, f.live.world)) {
-		t.Fatal("installed positive OK failed persistence, resume or no-tick control", err, storedRung)
+		storedRung, err := (OptionsStore{Path: f.Options.Path}).GameSpeed()
+		if err != nil || storedRung != step.rung || f.live.view.SaveApplication().PlayerPaused || f.live.unpaced || f.live.clock.Period() != terrain.CadencePeriod(storedRung) || f.live.world.Tick() != optionsTick || !bytes.Equal(optionsBefore, marshalWorld(t, f.live.world)) {
+			t.Fatalf("slider at x=%d: stored rung %d, want %d with no world step, err %v", step.x, storedRung, step.rung, err)
+		}
 	}
 	if err := app.HeadlessStep(); err != nil || f.live.stopped || f.live.world.Tick()-optionsTick > 1 {
 		t.Fatal("installed positive return retained modal stop or repaid paused time", err)
