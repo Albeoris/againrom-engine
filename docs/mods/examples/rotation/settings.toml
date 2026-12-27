@@ -1,0 +1,28 @@
+[arrow]
+scope = "hero"
+type = "bool"
+label = { en = "Fire Arrow", ru = "Огненная стрела" }
+default = false
+
+[lightning]
+scope = "hero"
+type = "bool"
+label = { en = "Lightning", ru = "Молния" }
+default = false
+
+[reserve]
+scope = "hero"
+type = "int"
+label = { en = "Keep mana", ru = "Запас маны" }
+min = 0
+max = 100
+default = 10
+
+[last]
+scope = "hero"
+type = "int"
+label = { en = "Last spell ID", ru = "Номер последнего заклинания" }
+min = 0
+max = 31
+default = 0
+editable = false
