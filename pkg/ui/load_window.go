@@ -26,6 +26,7 @@ type loadWindow struct {
 	bar           scrollBarInput
 	confirm       bool
 	canDelete     func(string) bool
+	deleteHints   map[string]bool
 	prepareDelete func(string) (func() error, error)
 	remove        func() error
 	// rowPressed is set by a single press on a save row. A double click
@@ -83,6 +84,7 @@ func (w *loadWindow) resetPointer() {
 func (a *App) SetLoadWindowWords(w LoadWindowWords) { a.flow.loadUI.words = w }
 func (a *App) SetSaveDelete(can func(string) bool, prepare func(string) (func() error, error)) {
 	a.flow.loadUI.canDelete, a.flow.loadUI.prepareDelete = can, prepare
+	a.flow.loadUI.deleteHints = nil
 }
 
 const loadVisibleRows = 10
@@ -145,16 +147,26 @@ func (f *flow) pageButtonDisabled(v pageView, i int) bool {
 	return i >= 0 && i < len(pageButtonControls) && f.controlDisabled(v, pageButtonControls[i])
 }
 
-// canDeletePage reports whether the selected row is a save the page may
-// delete.
+// Cache button hints for one listing. Delete always checks again.
 func (f *flow) canDeletePage(v pageView) bool {
 	entry, _, ok := v.selected()
-	return ok && f.pageCanDelete(v, entry)
+	if !ok {
+		return false
+	}
+	if allowed, found := v.ui.deleteHints[entry.Name]; found {
+		return allowed
+	}
+	return f.checkPageDelete(v, entry)
 }
 
-func (f *flow) pageCanDelete(v pageView, e SaveEntry) bool {
+func (f *flow) checkPageDelete(v pageView, e SaveEntry) bool {
 	can, prepare := f.deleteSeams(v)
-	return can != nil && prepare != nil && can(e.Name)
+	allowed := can != nil && prepare != nil && can(e.Name)
+	if v.ui.deleteHints == nil {
+		v.ui.deleteHints = make(map[string]bool)
+	}
+	v.ui.deleteHints[e.Name] = allowed
+	return allowed
 }
 
 func (f *flow) pagePrepareDelete(v pageView, e SaveEntry) (func() error, error) {
@@ -276,7 +288,7 @@ func (f *flow) refreshPage(v pageView) { f.openListPage(f.loadBack, v.role()) }
 // and asked for.
 func (f *flow) confirmDeletePage(v pageView) {
 	entry, _, ok := v.selected()
-	if !ok || !f.pageCanDelete(v, entry) {
+	if !ok || !f.checkPageDelete(v, entry) {
 		return
 	}
 	remove, err := f.pagePrepareDelete(v, entry)
@@ -386,6 +398,10 @@ func (a *App) stepPage(v pageView, in appInput) {
 	f := a.flow
 	l := v.list
 	e := v.edit
+	if e.pending != nil {
+		a.stepPendingSave(v, in)
+		return
+	}
 	rules := v.page.rules()
 	if v.ui.mismatch != nil {
 		a.stepModMismatch(v, in)

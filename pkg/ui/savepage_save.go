@@ -10,6 +10,23 @@ type savePageState struct {
 	pageEdit
 }
 
+type saveCompletion struct {
+	target   SaveEntry
+	prepared PreparedSave
+	err      error
+}
+
+func (s *SaveDialogSeams) startBackground() {
+	s.background = s.Begin != nil
+	s.warmList()
+}
+
+func (s SaveDialogSeams) warmList() {
+	if s.background && s.List != nil && s.Directory != "" {
+		go s.List(s.Directory)
+	}
+}
+
 func (s *savePageState) view() pageView {
 	return listPageView(s.page, &s.ui, &s.list, &s.saves, &s.pageEdit)
 }
@@ -98,7 +115,7 @@ func (v pageView) labelBytes(label string) string {
 // overwrite question where the page has one, and commits.
 func (f *flow) submitSavePage() {
 	v, ok := f.saveView()
-	if !ok || v.lacksName() {
+	if !ok || v.edit.pending != nil || v.lacksName() {
 		return
 	}
 	e := v.edit
@@ -116,7 +133,72 @@ func (f *flow) submitSavePage() {
 	request := e.request
 	request.NewSlot = newSlot && !v.page.overwriteQuestion
 	request.Name = target.Name
-	prepared, err := f.saveDialogSeams.Prepare(request)
+	seams := f.saveDialogSeams
+	if seams.background && seams.Begin != nil {
+		work, err := seams.Begin(request)
+		if err != nil {
+			f.sayEngine(err.Error())
+			return
+		}
+		if work == nil {
+			f.sayEngine(f.saveWords().Unavailable)
+			return
+		}
+		done := make(chan saveCompletion, 1)
+		e.pending = done
+		f.sayEngine(f.saveWords().Save + "...")
+		go func() {
+			prepared, err := work()
+			done <- saveCompletion{target: target, prepared: prepared, err: err}
+		}()
+		return
+	}
+	prepared, err := seams.Prepare(request)
+	f.finishSavePage(v, target, prepared, err)
+}
+
+func (a *App) stepPendingSave(v pageView, in appInput) {
+	f := a.flow
+	if in.Unfocused {
+		v.ui.resetPointer()
+	} else {
+		p, ok := a.windowToNativeFrame(in.CursorX, in.CursorY)
+		inside := ok && v.page.saveLayout().holds(int(saveCancelControl), p)
+		id := v.latchID(saveCancelControl, 0)
+		if in.buttonPress() {
+			v.ui.press.Press(id, inside)
+		}
+		if in.PrimaryReleased {
+			if _, cancel := v.ui.press.Release(id, inside); cancel {
+				f.cancelPage(v)
+				return
+			}
+		}
+		if v.ui.press.Pressed(id) {
+			return
+		}
+	}
+	select {
+	case result := <-v.edit.pending:
+		f.completePendingSave(v, result)
+	default:
+	}
+}
+
+func (f *flow) flushPendingSave() {
+	if v, ok := f.openPage(); ok && v.edit.pending != nil {
+		f.completePendingSave(v, <-v.edit.pending)
+	}
+}
+
+func (f *flow) completePendingSave(v pageView, result saveCompletion) {
+	v.edit.pending = nil
+	f.clearMessage()
+	f.finishSavePage(v, result.target, result.prepared, result.err)
+}
+
+func (f *flow) finishSavePage(v pageView, target SaveEntry, prepared PreparedSave, err error) {
+	e := v.edit
 	if err != nil {
 		f.sayEngine(err.Error())
 		return
@@ -152,6 +234,7 @@ func (f *flow) commitSavePage(overwrite bool) {
 			return "", err
 		}
 		f.saveDialogSeams.Directory = e.request.Directory
+		f.saveDialogSeams.warmList()
 		return prepared.Notice, nil
 	})
 	if err != nil {
