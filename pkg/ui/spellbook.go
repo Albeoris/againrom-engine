@@ -432,7 +432,7 @@ func (v *Viewer) spellbookPresent() (*image.RGBA, image.Point, bool) {
 	if !v.spellbookHeld {
 		entries, lit = nil, 0
 	}
-	img := composeSpellBar(art, font, entries, lit, bar, cols, int(v.anim.Count()))
+	img := composeSpellBar(art, font, entries, lit, bar, cols, int(v.autocastAnim.Count()))
 	if !v.spellbookHeld {
 		span := img.Bounds()
 		if v.bottomHUDArt != nil {
