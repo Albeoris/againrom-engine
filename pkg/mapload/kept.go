@@ -123,6 +123,7 @@ type KeptField struct {
 // hand-over mark and the kinds he killed last.
 func startKept(e *sim.Entity, p PartyMember) {
 	e.AutoSpell = p.AutoSpell
+	e.WeaponPractice = p.WeaponPractice
 	if p.Carry == nil || p.Carry.LiveLoad == nil {
 		e.PackIndex = p.PackIndex
 	}

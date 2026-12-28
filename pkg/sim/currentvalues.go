@@ -108,7 +108,8 @@ type ActorValues struct {
 
 	// VictimKinds is the second game's repeated-victim list (DIV-4840); an
 	// actor with an empty list writes none.
-	VictimKinds []VictimKindCount `json:",omitempty"`
+	VictimKinds    []VictimKindCount `json:",omitempty"`
+	WeaponPractice WeaponPractice    `json:",omitzero"`
 	// KindWord and MainSkill are the second game's kind word and main skill,
 	// which its records hold in U148 and H1CC. An older SAVE writes neither:
 	// the actor keeps the values its LOAD read from those records.
@@ -228,8 +229,9 @@ func (e Entity) Values() ActorValues {
 		AlwaysHits: e.AlwaysHits, Undying: e.Undying, CheatKilled: e.CheatKilled, DyingTime: e.DyingTime, XPValue: e.XPValue, XPValueKept: e.holdsHumanExperienceValue(), GoldChance: e.GoldChance, TreasureMin: e.TreasureMin, TreasureMax: e.TreasureMax,
 		GainsXP: e.GainsXP, LegacyBook: e.Book.State == BookLegacy, ExtraSpells: e.KnownSpells & ^bookIDMask,
 		AttackNoticeCell: e.attackNotice.Cell, AttackNoticeScans: e.attackNotice.Scans, Decay: e.Decay, CorpseDecayed: terminalRegistryActor(&e), Dwell: e.Dwell,
-		RaisedDying: e.Decay == DecayFallen && LifeStanding.Holds(int64(e.HP), 0, false),
-		VictimKinds: e.victimKinds.counts(), KindWord: e.KindWord, MainSkill: e.MainSkill, AreaHitCount: e.AreaHitCount, CellMoveWord: e.CellMoveWord, HandedOver: e.HandedOver, PackIndex: e.ownPackIndex()}
+		RaisedDying:    e.Decay == DecayFallen && LifeStanding.Holds(int64(e.HP), 0, false),
+		WeaponPractice: e.WeaponPractice,
+		VictimKinds:    e.victimKinds.counts(), KindWord: e.KindWord, MainSkill: e.MainSkill, AreaHitCount: e.AreaHitCount, CellMoveWord: e.CellMoveWord, HandedOver: e.HandedOver, PackIndex: e.ownPackIndex()}
 	if e.Derived.Present {
 		d := e.Derived
 		v.Derived = &d
@@ -505,6 +507,10 @@ func (e *Entity) restoreValues(v ActorValues) error {
 		return err
 	}
 	e.victimKinds = kinds
+	if !v.WeaponPractice.Valid() {
+		return fmt.Errorf("sim: invalid weapon practice")
+	}
+	e.WeaponPractice = v.WeaponPractice
 	if v.KindWord != 0 || v.MainSkill != 0 {
 		e.KindWord, e.MainSkill = v.KindWord, v.MainSkill
 	}

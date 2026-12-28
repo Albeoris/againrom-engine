@@ -203,6 +203,9 @@ func (p currentPartyMember) restoreFromState(state *currentPartyState, t *maploa
 		return mapload.PartyMember{}, fmt.Errorf("current member has incomplete base or weapon policy")
 	}
 	out := p.restore()
+	if !out.WeaponPractice.Valid() {
+		return mapload.PartyMember{}, fmt.Errorf("current party has invalid weapon practice")
+	}
 	if p.ordinary == nil {
 		if p.Policy != nil {
 			return mapload.PartyMember{}, fmt.Errorf("current member policy lacks ordinary actor")
