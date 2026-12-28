@@ -347,7 +347,8 @@ type PartyMember struct {
 	PackIndex sim.PackIndex `json:",omitempty"`
 	// AutoSpell is the spell the player set him to cast by himself, 0 for
 	// none; a party placement keeps it (R2-ENGINE-2995).
-	AutoSpell uint16 `json:",omitempty"`
+	AutoSpell      uint16             `json:",omitempty"`
+	WeaponPractice sim.WeaponPractice `json:",omitzero"`
 	// PlacedUnit is the unit number of his placement the entry withdrew
 	// (WithdrawPartyPlacements), zero for none; a SAVE writes it as his map
 	// unit word.
