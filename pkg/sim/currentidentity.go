@@ -126,7 +126,9 @@ func (w *World) actorIdentityFields(ref func(*EntityID)) {
 		e := &w.entities[i]
 		ref(&e.ID)
 		optional(&e.KillCreditSource, e.HasKillCredit)
+		optional(&e.CastHistory.LastTarget, e.CastHistory.LastSpell != 0)
 		optional(&e.AttackTarget, e.HasAttackTarget && e.AttackTargetKind == AttackTargetUnit)
+		optional(&e.BodyTarget, e.HasBodyTarget)
 		optional(&e.PendingAttackTarget, e.HasPendingAttackTarget && e.PendingAttackTargetKind == AttackTargetUnit)
 		optional(&e.Pursuit.Victim, e.Pursuit.Held)
 		optional(&e.PendingOrder.Target, e.PendingOrder.Kind == PendingActorCast)

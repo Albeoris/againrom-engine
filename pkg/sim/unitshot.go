@@ -63,6 +63,9 @@ func (w *World) ReleaseUnitShot(s UnitShot) bool {
 	if !shooter.HasAttackTarget {
 		return false
 	}
+	if shooter.HasBodyTarget {
+		shooter.AttackTarget = shooter.BodyTarget
+	}
 	var tx, ty int32
 	driver := SavedProjectileDriver{Phases: s.Phases, Target: shooter.AttackTarget, HasTarget: true}
 	key := int32(0)

@@ -389,6 +389,35 @@ func (a *App) HeadlessSpellAutocast(spell uint32) (bool, error) {
 	return false, fmt.Errorf("headless spell autocast: spell %d is not in the book", spell)
 }
 
+func (a *App) HeadlessAutocastPoint(name string) (int, int, error) {
+	v, err := a.headlessViewer()
+	if err != nil {
+		return 0, 0, err
+	}
+	names := [...]string{
+		autoToggle: "toggle", autoReset: "reset",
+		autoSpell: "spell", autoMage: "mage", autoRisk: "limits",
+		autoManaLess: "mana-", autoManaMore: "mana+", autoUnits: "units",
+		autoPriorityLess: "priority-", autoPriorityMore: "priority+",
+		autoHealthLess: "hp-", autoHealthMore: "hp+", autoHealMode: "heal", autoShield: "protection",
+		autoTeleportMode: "teleport",
+	}
+	if p := v.autocastPanel(); len(p.controlLayout) != 0 {
+		for _, c := range p.controls().Controls {
+			var label string
+			if c.ID >= autoFields {
+				label = p.fields[(c.ID-autoFields)/4].name + [4]string{"", "-", "", "+"}[(c.ID-autoFields)%4]
+			} else {
+				label = names[c.ID]
+			}
+			if label == name {
+				return headlessControlPoint(c.Rect, v.place.WindowSize(), v.place.FrameToWindow, v.place.WindowToFrame, "headless autocast point")
+			}
+		}
+	}
+	return 0, 0, fmt.Errorf("headless autocast point: control %q is not visible", name)
+}
+
 // HeadlessShopPoint is a window pixel the OPEN SHOP ROOM answers for one of its
 // four drag surfaces: `doll` slot 1..12, `shelf` cell, `pack` cell or `table`
 // place, each index 0-based except the doll's, which is the equipment slot's own

@@ -95,7 +95,7 @@ var fogWalkTable = map[string]struct {
 		"the cursor a map CLICK was made under, which is what turns it into an order (story 1034). Its entity facts come through hoverMask and through the selection, both gated; it emits no map pixel. That a click may TARGET a unit the fog hides is command's own question, named there and in the hotfix ledger"},
 	"swapWeapons": {fogWalkNotADraw,
 		"the weapon swap key names the selected units the local player owns to a sink; it emits no map pixel"},
-	"toggleAutocast": {fogWalkNotADraw,
+	"autocastCasters": {fogWalkNotADraw,
 		"Ctrl+A or a right click on a spell cell sends an autocast setting for the selected units the local player owns; it emits no map pixel"},
 	"selectAllOwnedUnits": {fogWalkNotADraw,
 		"the E key's whole-army selection (story 1034). It takes OWNED units only, so every entity it can reach is one the local participant owns and therefore sees; it emits no map pixel and names no unit on screen. A selection is not a draw -- what the selection overlay paints is the overlay's own question, gated where it draws"},

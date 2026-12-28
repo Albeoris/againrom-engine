@@ -22,7 +22,7 @@ type spellArm struct {
 	teleport         bool // the caster is relocated
 	pointTarget      bool // casts at a cell without being an area
 	fastRange        bool // range grows by power/3 (TEXT-096)
-	manualOnly       bool // never cast unbidden
+	manualOnly       bool // excluded from legacy and computer choices
 	controlSpirit    bool // raises a bones corpse; a body is its target
 	summon           bool // creates a spell creature
 	stoneCurse       bool // holds its target (MAGIC-SING-019)
@@ -222,7 +222,7 @@ var spellArms = [...]spellArm{
 	{arm: 1, creatureAim: creatureAimVictim, second: renews},
 	{arm: 2, creatureAim: creatureAimVictimCell, burst: true, second: secondArmRow{keepsLarger: true, scoreRadius: 1, leadCandidate: true}},
 	{arm: 3, creatureAim: creatureAimVictimCell, second: secondArmRow{keepsLarger: true, scoreRadius: 2, leadCandidate: true}},
-	{arm: 4, selfAimed: true, second: renews},
+	{arm: 4, selfAimed: true, manualOnly: true, second: renews},
 	{arm: 5, magnitude: halfPower, formulaMagnitude: true, lastingDuration: true, autoCast: autoCastPlace{3, 2, autoCastNoRole},
 		creatureAim: creatureAimCaster, caption: captionRow{kind: SpellCaptionProtection}, second: renewsVersus},
 	{arm: 6, heals: true, autoCast: autoCastPlace{1, 0, autoCastHealer}, creatureAim: creatureAimCaster, second: renews},

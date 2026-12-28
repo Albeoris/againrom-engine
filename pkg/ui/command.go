@@ -1049,6 +1049,9 @@ func (v *Viewer) command(in appInput) ([]order, bool) {
 		}
 		return nil, false
 	}
+	if !v.invGrab && !v.dragActive && (v.weaponGesture(in) || v.autocastGesture(in)) {
+		return nil, false
+	}
 	// The mission tip popup takes the presses on its own controls and the
 	// release over its list (MENU-137); the rest of its body passes through.
 	if v.missionTipGesture(image.Pt(in.CursorX, in.CursorY), in.PrimaryPressed, in.PrimaryReleased) {
@@ -1356,7 +1359,7 @@ func (v *Viewer) command(in appInput) ([]order, bool) {
 		v.bookDrag(in)
 		if in.SecondaryPressed {
 			if idx, ok := v.spellbookEntryAt(in.CursorX, in.CursorY); ok {
-				v.toggleAutocastAt(idx)
+				v.toggleAutocastAt(idx, in.ShiftHeld || in.Viewer.Shift)
 			}
 		}
 		if in.PrimaryPressed {

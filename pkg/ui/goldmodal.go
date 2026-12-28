@@ -503,13 +503,8 @@ func (a *App) HeadlessGoldControlPoint(name string) (int, int, error) {
 
 var goldFill = color.RGBA{R: 0x10, G: 0x12, B: 0x18, A: 0xff}
 
-// goldWord is an engine word in the installed font.
-func (v *Viewer) goldWord(id string) string {
-	s := v.words.Engine.Text(id)
-	if v.engineText != nil {
-		s = v.engineText(s)
-	}
-	return s
+func (v *Viewer) word(id string) string {
+	return v.EngineBytes(v.words.Engine.Text(id))
 }
 
 func (v *Viewer) goldModalPresent() (*image.RGBA, image.Point, bool) {
@@ -542,7 +537,7 @@ func (v *Viewer) goldModalPresent() (*image.RGBA, image.Point, bool) {
 		line := func(s string, at image.Point) dialogLine {
 			return dialogLine{Runs: []inkRun{{Text: s}}, At: at, Ink: shopPriceInk, Shadow: shopPriceShadow}
 		}
-		spec.Lines = []dialogLine{line(v.goldWord("gold.title"), image.Pt(16, 16))}
+		spec.Lines = []dialogLine{line(v.word("gold.title"), image.Pt(16, 16))}
 		if w := row.labels; w[0] != "" {
 			// MENU-504: two lines centred in x 20..276.
 			spec.Lines = nil
@@ -555,7 +550,7 @@ func (v *Viewer) goldModalPresent() (*image.RGBA, image.Point, bool) {
 		text := line(g.text, image.Point{})
 		spec.Edit = &dialogEdit{Field: e, Line: &text}
 	}
-	ok, no := v.Words().NoticeButton, v.goldWord("save.cancel")
+	ok, no := v.Words().NoticeButton, v.word("save.cancel")
 	if ok == "" {
 		ok = AuthoredNoticeButton
 	}

@@ -254,6 +254,13 @@ func diaryCount(d SavedDiary, row int) uint32 {
 // KnowledgeLevel is KnowledgeLevelFor the single-player slot.
 func (w *World) KnowledgeLevel(e Entity) int { return w.KnowledgeLevelFor(SelfSlot, e) }
 
+func (w *World) CardKnowledge(player uint32, e Entity) int {
+	if !w.OwnGraded(player, e) && w.RevealsOwner(player, e.Owner) {
+		return KnowledgeFull
+	}
+	return w.KnowledgeLevelFor(player, e)
+}
+
 // KnowledgeLevelFor is the card level player holds for e: full for a human
 // player's units, otherwise half the kills of a creature's look, and zero for
 // every other unit (UNIT-146, DIV-4990). OwnGraded units are the exception.

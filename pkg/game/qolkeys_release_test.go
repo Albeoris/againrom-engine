@@ -390,12 +390,12 @@ func TestReleaseWeaponSwapQueuedBeforeASaveAppliesAfterTheLoad(t *testing.T) {
 		cold.live.world.Hash(), cold.live.world.Tick(), y.DamageBase, y.DamageSpread, z.DamageBase, z.DamageSpread)
 }
 
-// W pressed after a queued drop of the remembered weapon equips nothing else:
+// Shift+W after dropping the spare weapon equips nothing else:
 // mission 10, the hero wears the short sword and carries the remembered
 // two-handed sword ahead of a bow in the pack. While paused the inventory drops
-// the two-handed sword and W is pressed. The swap waits for the drop, finds
+// the two-handed sword and Shift+W is pressed. The swap waits for the drop, finds
 // the weapon gone and queues nothing, so slot 1 keeps the short sword and the
-// World equals the drop-only run (loss control). A third run presses W with
+// World equals the drop-only run (loss control). A third run presses Shift+W with
 // no drop and takes the two-handed sword back.
 func TestReleaseWeaponSwapAfterAQueuedDropEquipsNothingElse(t *testing.T) {
 	type outcome struct {
@@ -444,7 +444,7 @@ func TestReleaseWeaponSwapAfterAQueuedDropEquipsNothingElse(t *testing.T) {
 			f.live.enqueueDrop(false, prev, e.X, e.Y)
 		}
 		if press {
-			q.key(t, "w")
+			q.key(t, "shift-w")
 		}
 		q.pause(t, false)
 		q.steps(t, 3)

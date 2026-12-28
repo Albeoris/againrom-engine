@@ -65,6 +65,9 @@ type attackRegroupRule struct {
 // targetFirstEngaged alone engages each in turn and takes the first that
 // leaves the actor holding a victim.
 func (w *World) chooseTarget(i int, candidates []int, order uint8, ranking targetRanking) int {
+	if w.preserveHiding(i) {
+		return -1
+	}
 	row := targetRows[ranking]
 	if row.key == nil {
 		for _, ci := range candidates {

@@ -1,5 +1,12 @@
 package sim
 
+func (m MageTactics) escortRange() uint8 {
+	if m.EscortDistance == 0 {
+		return escortRangeDefault
+	}
+	return m.EscortDistance
+}
+
 // commandDefend implements player opcode 0x1b: a fresh order-none group,
 // selected subject acquiring in place, every other member defending it at
 // default range 3 (AI-CMD-033/054, AI-FOLLOWSET-116, AI-FOLLOWRANGE-115).
@@ -35,6 +42,9 @@ func (w *World) commandDefend(members []int, subject EntityID) {
 			e.ActorState = actorStateDefend
 			e.EscortTarget, e.HasEscortTarget = subject, true
 			e.EscortRange = escortRangeDefault
+			if w.rules.PartyTactics() {
+				e.EscortRange = e.Tactics.Mage.escortRange()
+			}
 		}
 		if o := w.syncSavedActorCommand(mi); o != nil {
 			o.Raw[8] = 0

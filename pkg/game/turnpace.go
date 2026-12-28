@@ -135,7 +135,7 @@ func (s *turnSchedule) choosePace(now time.Time, period time.Duration) {
 	c.rested = now.Add(paceRest)
 }
 
-// sendTurns sends the local packets that are due after turn, with cmds in the
+// sendTurns sends the local packets due after turn, with waiting commands in the
 // first. A longer delay sends the turns between too; a shorter one sends none
 // for a while, and what waits goes with the next.
 func (mw *mapWorld) sendTurns(turn uint64) {

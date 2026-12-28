@@ -8,6 +8,7 @@ import (
 const structureBlockingFormVersion byte = 100
 
 func HasStructureBlockingForm(data []byte) bool {
+	data = currentPartyForm(data)
 	if len(data) == 0 {
 		return false
 	}

@@ -40,7 +40,12 @@ func qolEntities(a1, a2, a3 uint32) []MapEntity {
 
 func qolAutocastSink(v *Viewer) *[][2]uint32 {
 	var sent [][2]uint32
-	v.SetAutocastSink(func(entity, spell uint32) { sent = append(sent, [2]uint32{entity, spell}) })
+	v.SetAutocastSink(func(entity, spell uint32, rule AutocastRule) {
+		if !rule.Enabled {
+			spell = 0
+		}
+		sent = append(sent, [2]uint32{entity, spell})
+	})
 	return &sent
 }
 

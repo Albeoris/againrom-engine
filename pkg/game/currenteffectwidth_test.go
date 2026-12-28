@@ -59,10 +59,13 @@ func currentEffectFront(t *testing.T, magnitude int32) *FrontEnd {
 	return f
 }
 
-func openCurrentEffectSave(t *testing.T, source *FrontEnd, raw []byte) *FrontEnd {
+func openCurrentEffectSave(t *testing.T, source *FrontEnd, raw []byte, configure ...func(*FrontEnd)) *FrontEnd {
 	t.Helper()
 	f := currentPoolFixtureFront(t, 91, 92)
 	f.Table, f.Humans = source.Table, source.Humans
+	for _, setup := range configure {
+		setup(f)
+	}
 	open, town, err := f.RestoreOriginal(raw)
 	if err == nil && !town {
 		err = f.App("current effect cold LOAD").OpenMission(open)

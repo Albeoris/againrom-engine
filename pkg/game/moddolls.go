@@ -108,6 +108,7 @@ func drawnFigure(w *sim.World, id sim.EntityID, own figureID) figureID {
 
 // drawnFigure is drawnFigure in this mission's world.
 func (mw *mapWorld) drawnFigure(id sim.EntityID, own figureID) figureID {
+	own.Reserve = mw.reserveFace(id)
 	return drawnFigure(mw.world, id, own)
 }
 

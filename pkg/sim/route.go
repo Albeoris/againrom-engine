@@ -115,8 +115,10 @@ type routeScratch struct {
 	claims []stepClaim
 	// bodies is each entity's counted cells (syncBody). stale tells that
 	// other units may have moved, fallen or joined since they were read.
-	bodies []planeBody
-	stale  bool
+	bodies    []planeBody
+	clearing  *clearSearch
+	hasFallen bool
+	stale     bool
 	// missed is set when the last search's goal stayed unlabelled, and sub
 	// is the substitute it settled for then, the zero cell when it took
 	// none; the next search's reset clears both.
@@ -197,6 +199,7 @@ func (s *routeScratch) occupy(w *World) {
 	for i := range s.occ {
 		s.occ[i] = 0
 	}
+	s.hasFallen = false
 	s.claims = append(s.claims[:0], make([]stepClaim, len(w.entities))...)
 	s.bodies = append(s.bodies[:0], make([]planeBody, len(w.entities))...)
 	for j := range w.entities {
@@ -238,6 +241,9 @@ func (w *World) planeBodyOf(i int) planeBody {
 // syncBody brings the counts to entity i's cells as they stand.
 func (s *routeScratch) syncBody(w *World, i int) {
 	was, now := s.bodies[i], w.planeBodyOf(i)
+	if w.rules.ClearPath() && !w.entities[i].Alive() && counted(&w.entities[i]) {
+		s.hasFallen = true
+	}
 	if was == now {
 		return
 	}
@@ -757,6 +763,15 @@ func (w *World) cellsOpen(s *routeScratch, self int, x, y int32, size uint8, rou
 			return false
 		}
 		occupants := s.at(layer, i)
+		var clearedSlot bool
+		if s.clearing != nil {
+			if body, ok := s.clearing.cells[cell{cx, cy}]; ok {
+				occupants--
+				if key, saved := savedPlaneKey(cx, cy); saved {
+					clearedSlot = w.ownsSavedFootprint(w.entities[body.index].ID, layer, key) || w.currentSlotOwns(w.entities[body.index].ID, layer, cx, cy)
+				}
+			}
+		}
 		loaded := m != nil && m.Current
 		slot := w.currentSlotOwns(e.ID, layer, cx, cy)
 		claimed := claim.covers(e.ID, cx, cy)
@@ -771,7 +786,7 @@ func (w *World) cellsOpen(s *routeScratch, self int, x, y int32, size uint8, rou
 		if route {
 			if key, ok := savedPlaneKey(cx, cy); ok && w.savedCellPlanes != nil {
 				mask := savedStaticMask(e.Domain)
-				if !own && !w.ownsSavedFootprint(e.ID, layer, key) {
+				if !own && !clearedSlot && !w.ownsSavedFootprint(e.ID, layer, key) {
 					mask |= 0x40 << layer
 				}
 				if w.savedCellPlanes.Dynamic[key]&mask != 0 || e.Domain != DomainAir && w.grid[i]&blockMagicWall != 0 {
@@ -819,7 +834,7 @@ func (w *World) open(s *routeScratch, r relation, self int, x, y int32) bool {
 	if r == terrainRelation {
 		return w.terrainOpenSize(e.Domain, e.TokenSize, x, y)
 	}
-	if e.TokenSize <= 1 && w.savedMotion == nil && w.savedCellPlanes == nil &&
+	if s.clearing == nil && e.TokenSize <= 1 && w.savedMotion == nil && w.savedCellPlanes == nil &&
 		(x != e.X || y != e.Y) && (self >= len(s.claims) || s.claims[self].held == 0) {
 		k, ok := w.cellIndex(x, y)
 		return ok && s.at(e.Domain.layer(), k) == 0 && w.terrainOpen(e.Domain, x, y)

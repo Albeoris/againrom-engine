@@ -568,7 +568,7 @@ type HandWant struct {
 	FreeHand bool
 }
 
-const handStageShield, handStageDone = 1, 2
+const HandStageShield, handStageDone = 1, 2
 
 // HandStep is the next order of the one weapon swap, from the hands as they
 // stand: the weapon first, then the other hand. stage starts at 0 and takes
@@ -577,7 +577,7 @@ func HandStep(id EntityID, worn [EquipSlots]ItemInstance, want HandWant, stage i
 	var none Command
 	w, shield := want.Weapon, want.Shield
 	if stage == 0 {
-		stage = handStageShield
+		stage = HandStageShield
 		if !want.Same(worn[0], w) {
 			if w.Empty() {
 				return Unequip(id, 1), stage, true
@@ -593,7 +593,7 @@ func HandStep(id EntityID, worn [EquipSlots]ItemInstance, want HandWant, stage i
 			return EquipDisplacing(id, ItemSlot(at), 1, displace), stage, true
 		}
 	}
-	if stage != handStageShield || !want.Same(worn[0], w) {
+	if stage != HandStageShield || !want.Same(worn[0], w) {
 		return none, handStageDone, false
 	}
 	if !shield.Empty() && want.Same(worn[1], shield) {

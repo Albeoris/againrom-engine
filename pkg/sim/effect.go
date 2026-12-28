@@ -73,11 +73,70 @@ func (w *World) setAttachedEffectDuration(target EntityID, spell int32, duration
 	}
 }
 
-// castStartHiding is the one cast-start rule for the caster's own invisibility
-// (MAGIC-CAST-003): a cast at a cell or at another unit leaves it a remainder
-// of one tick; a cast at oneself leaves it unchanged. Every caster kind uses it.
+func castReveals(caster, target EntityID, atCell bool) bool {
+	return atCell || target != caster
+}
+
+func (w *World) preservesHidingFor(caster, target *Entity) bool {
+	inherited := caster != nil && caster.Owner == target.Owner && caster.Tactics.Mage.PreserveHiding != 0
+	return (target.Tactics.Mage.PreserveHiding != 0 || inherited) && w.playerControlledSlot(target.Owner)
+}
+
+func (w *World) preserveHiding(i int) bool {
+	if !w.rules.PartyTactics() || len(w.attached) == 0 {
+		return false
+	}
+	target := &w.entities[i]
+	at, found := effectIndex(w.attached, target.ID, w.hidingSpell())
+	for found {
+		effect := w.attached[at]
+		var caster *Entity
+		if effect.HasCaster {
+			if ci := indexOfEntity(w.entities, effect.Caster); ci >= 0 {
+				caster = &w.entities[ci]
+			}
+		}
+		if w.preservesHidingFor(caster, target) {
+			return true
+		}
+		at++
+		found = at < len(w.attached) && w.attachedRepeat(at)
+	}
+	return false
+}
+
+func (w *World) orderedSpellAttack(e *Entity, rule SpellRule) bool {
+	return e.HasAttackTarget && w.holdsOrderedVictim(*e) && attacksFoes(rule) && !TacticalWall(rule)
+}
+
+func (w *World) blocksHiddenCast(i int, target EntityID, atCell bool, spell uint32) bool {
+	e := &w.entities[i]
+	if !castReveals(e.ID, target, atCell) || !w.preserveHiding(i) {
+		return false
+	}
+	if !atCell && target != e.AttackTarget {
+		return true
+	}
+	rule, ok := w.bookSpell(*e, spell)
+	if ok && atCell && rule.runsArm(teleportArm) {
+		p := w.releaseView(i, w.castReachOf(*e, rule)+12)
+		_, _, threatened := p.escapeDanger(rule, e.AutoSpellRule(rule))
+		return !threatened
+	}
+	return !ok || !w.orderedSpellAttack(e, rule)
+}
+
+func (w *World) hiddenBookCast(i int, c bookCast) bool {
+	if !c.Unbidden && !c.Repeats && !w.escortHeals(w.entities[i], c) {
+		return false
+	}
+	f := c.flight()
+	return w.blocksHiddenCast(i, f.Target, f.AtCell, uint32(f.Spell))
+}
+
+// Every caster keeps invisibility on self-casts alone (MAGIC-CAST-003).
 func (w *World) castStartHiding(caster, target EntityID, atCell bool) {
-	if atCell || target != caster {
+	if castReveals(caster, target, atCell) {
 		w.endHidingNextUpdate(caster)
 	}
 }
@@ -693,6 +752,24 @@ func (w *World) attachEffectTransaction(ti int, caster EntityID, rule SpellRule,
 		}
 	}
 	i, exists := effectIndex(w.attached, target, rule.ID)
+	setCaster := func(e *ActiveEffect) {
+		e.Caster, e.HasCaster = caster, indexOfEntity(w.entities, caster) >= 0
+		if !e.HasCaster && backing.zeroAbsentCaster {
+			// An absent source is not an entity reference. Keep the same canonical
+			// zero payload used by imported attachments and detached casters.
+			e.Caster = 0
+		}
+	}
+	commit := func(clearFelled bool) {
+		committed := backing.commit(clearFelled)
+		if !exists {
+			committed.markSpellEffect(ti, rule.ID)
+			committed.entities[ti].SpellFX = duration
+		}
+		if kind == EffectInvisible && committed.preserveHiding(ti) {
+			committed.endExposedAttack(ti)
+		}
+	}
 	if exists {
 		// The standing record stays: its delta comes off, it takes what its
 		// game's renewal keeps, and goes on again unless that restarts nothing.
@@ -704,21 +781,20 @@ func (w *World) attachEffectTransaction(ti int, caster EntityID, rule SpellRule,
 		if kept.restarts && !backing.apply(i) {
 			return false
 		}
+		if kind == EffectInvisible && w.rules.PartyTactics() {
+			setCaster(&w.attached[i])
+		}
 		if backing.setPresent != nil {
 			backing.setPresent()
 		}
-		backing.commit(kept.restarts)
+		commit(kept.restarts)
 		return true
 	}
 	if backing.applyBeforeInsert != nil && !backing.applyBeforeInsert(kind, magnitude) {
 		return false
 	}
-	e := ActiveEffect{Target: target, Caster: caster, HasCaster: indexOfEntity(w.entities, caster) >= 0, Spell: rule.ID, Kind: kind, Mode: mode, Magnitude: magnitude, Remaining: duration}
-	if !e.HasCaster && backing.zeroAbsentCaster {
-		// An absent source is not an entity reference. Keep the same canonical
-		// zero payload used by imported attachments and detached casters.
-		e.Caster = 0
-	}
+	e := ActiveEffect{Target: target, Spell: rule.ID, Kind: kind, Mode: mode, Magnitude: magnitude, Remaining: duration}
+	setCaster(&e)
 	i = w.insertAttached(e)
 	if ti := indexOfEntity(w.entities, e.Target); ti >= 0 {
 		w.markSpeedSlowed(ti)
@@ -729,9 +805,7 @@ func (w *World) attachEffectTransaction(ti int, caster EntityID, rule SpellRule,
 	if backing.applyBeforeInsert == nil && !backing.apply(i) {
 		return false
 	}
-	committed := backing.commit(true)
-	committed.markSpellEffect(ti, rule.ID)
-	committed.entities[ti].SpellFX = duration
+	commit(true)
 	return true
 }
 
@@ -788,8 +862,18 @@ func (w *World) expireBodyAttachments(id EntityID) {
 	}
 }
 
-// pulsesNow reports a continuous effect that applies again this step.
-func (e ActiveEffect) pulsesNow() bool { return e.Mode&EffectContinuous != 0 && e.Remaining%8 == 0 }
+const (
+	effectPulsePeriod    = 8
+	effectCountdownLimit = 9600
+)
+
+func (e ActiveEffect) pulsesNow() bool {
+	return e.Mode&EffectContinuous != 0 && e.Remaining%effectPulsePeriod == 0
+}
+
+func (e ActiveEffect) pulsePending() bool {
+	return e.pulsesNow() || e.Mode&EffectContinuous != 0 && e.Remaining >= effectPulsePeriod && e.Remaining <= effectCountdownLimit
+}
 
 // stepAttachedEffects is unit id's timer pass, fallen or living.
 // A continuous effect pulses while its counter divides by 8, above 9600 too,
@@ -822,7 +906,7 @@ func (w *World) stepAttachedEffects(id EntityID) {
 				w.clearMoved(ti, waits)
 			}
 		}
-		if e.Remaining > 9600 {
+		if e.Remaining > effectCountdownLimit {
 			i++
 			continue
 		}

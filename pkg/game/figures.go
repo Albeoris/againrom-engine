@@ -33,10 +33,11 @@ import (
 // IT IS COMPARABLE AND THAT IS LOAD-BEARING: it is half of the key the composed
 // picture is cached under, the other half being the equipment.
 type figureID struct {
-	Dir   data.FigureDir
-	Face  int
-	Horse bool
-	Hero  bool
+	Dir     data.FigureDir
+	Face    int
+	Horse   bool
+	Hero    bool
+	Reserve data.ItemCode
 }
 
 // entityFigures is the figure every HUMAN placement of m resolves to, keyed by

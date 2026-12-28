@@ -522,27 +522,7 @@ func TestAHealthEffectThatFellsItsTargetOnExpiryClearsTheOrder(t *testing.T) {
 	}
 }
 
-// The Teleport autocast, removed (owner): "давай телепорт
-// пока не будем тогда трогать, но текущий
-// автокаст его нужно убрать, потому что
-// сейчас маг просто стоит на месте и
-// тратит ману впустую".
-//
-// What an armed Teleport did, measured here rather than assumed: the shipped
-// row carries `Spell Defensive` and is not restorative, so autoCastTarget's
-// defensive shortcut answers with the CASTER'S OWN id. The arm then teleports
-// the caster to the cell it is already standing on — an open cell, so nothing
-// refuses it — and pays the row's 60 mana for a move of zero, clearing the
-// caster's own walk order and route on the way.
-//
-// THIS IS NOT THE CAUSE OF THE STANDING-STILL SYMPTOM the owner reported
-// beside it. That was measured by the orders lane and is general to every
-// armed offensive row: the mover stood down for CastWait as well as for the
-// wind-up, and stepAutoCast runs before the mover in the tick. This removal
-// does not fix it and must not be read as fixing it.
-//
-// TO CONFIRM IT WITNESSES THE FIX, make autoCastable return true for every row
-// (pkg/sim/spell.go) and rerun.
+// A legacy selection has no escape rule and must not spend mana on the caster's own cell.
 func TestAnArmedTeleportNeitherFiresNorStaysArmed(t *testing.T) {
 	// The shipped row's own columns: defensive, not a unit target, 60 mana.
 	rule := SpellRule{ID: 26, ManaCost: 60, School: 5, MaxRange: 1, Defensive: true}
@@ -567,8 +547,6 @@ func TestAnArmedTeleportNeitherFiresNorStaysArmed(t *testing.T) {
 	}
 }
 
-// And the manual path is untouched: a player-issued Teleport still moves the
-// caster. Only the unbidden path is removed.
 func TestAPlayerIssuedTeleportStillWorks(t *testing.T) {
 	rule := SpellRule{ID: 26, ManaCost: 60, School: 5, MaxRange: 8, Defensive: true}
 	caster := effectMage(1, 2, 2, 1<<26)

@@ -297,10 +297,10 @@ func (mw *mapWorld) cardKnowledge(e sim.Entity) int {
 	// The show-map word opens every card in both games (UNIT-591,
 	// R2-ENGINE-1269). An owner who shares his sight shows a full card too
 	// (R2-ENGINE-5500), but for the own creatures the first game grades.
-	if mw.cheats.cardsOpen() || !mw.world.OwnGraded(mw.localSlot, e) && mw.world.RevealsOwner(mw.localSlot, e.Owner) {
+	if mw.cheats.cardsOpen() {
 		return sim.KnowledgeFull
 	}
-	return mw.world.KnowledgeLevelFor(mw.localSlot, e)
+	return mw.world.CardKnowledge(mw.localSlot, e)
 }
 
 // unitStatRow is one entity's part in the Mission units stats readout: its

@@ -122,7 +122,8 @@ type KeptField struct {
 // keeps the pack insert index, the automatic spell, the kill value, the
 // hand-over mark and the kinds he killed last.
 func startKept(e *sim.Entity, p PartyMember) {
-	e.AutoSpell = p.AutoSpell
+	e.AutoSpell, e.AutoSpells = p.AutoSpell, p.AutoSpells
+	e.Tactics = p.Tactics
 	e.WeaponPractice = p.WeaponPractice
 	if p.Carry == nil || p.Carry.LiveLoad == nil {
 		e.PackIndex = p.PackIndex

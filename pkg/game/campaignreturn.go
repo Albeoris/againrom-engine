@@ -225,6 +225,7 @@ func (s *CampaignSession) carryMissionHome(in townInstall, n int, party []maploa
 	}
 	keepStriking(carried, carryParty, carryIDs, striking)
 	if w != nil && s.live != nil && s.live.world == w && s.live.view != nil {
+		s.live.keepWeaponSets(carried)
 		keepDigits(carried, party, ids, roster, s.live.view.Groups())
 	}
 

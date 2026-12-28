@@ -31,7 +31,8 @@ var unitOrder = []unitPart{
 
 // unitRun is what the parts of one unit's step hand to each other.
 type unitRun struct {
-	id EntityID
+	id       EntityID
+	position castStep
 	// pickedUp: the pickup ended here, its completion row waits a step.
 	// held: a cast begun in this step does not advance in it.
 	// released: a cast ended here, so its recovery stands.
@@ -126,6 +127,9 @@ func (w *World) stepUnit(id EntityID, scratch *routeScratch, r *stepRun) {
 func (w *World) runUnitPart(p unitPart, i int, u *unitRun, scratch *routeScratch, r *stepRun) {
 	switch p {
 	case unitEffects:
+		if w.rules.PartyTactics() {
+			w.entities[i].ageSpellThreat()
+		}
 		w.stepAttachedEffects(u.id)
 	case unitFall:
 		if w.entities[i].Alive() {
@@ -170,9 +174,7 @@ func (w *World) runUnitPart(p unitPart, i int, u *unitRun, scratch *routeScratch
 			scratch.stale, u.released = true, true
 		}
 	case unitAutoCast:
-		// An explicit attack or cast owns the unit and keeps every automatic
-		// candidate away without cost (autoCastMoment).
-		w.stepAutoCast(i, u.released || r.claimed[u.id], r.obs)
+		u.position = w.stepAutoCast(i, u.released || r.claimed[u.id], r.obs)
 	case unitReadyOrder:
 		if !u.pickedUp {
 			w.stepPickupCompletion(i)
@@ -181,11 +183,19 @@ func (w *World) runUnitPart(p unitPart, i int, u *unitRun, scratch *routeScratch
 		w.takePendingAttack(i)
 	case unitMovement:
 		scratch.settle(w, i)
-		u.still = w.walkUnit(scratch, i, u.still) || u.still
+		from := cellOf(&w.entities[i])
+		lastStep := w.entities[i].Transit == 1
+		u.still = w.walkUnit(scratch, i, u.still, u.position) || u.still
+		if !u.still && !u.released && !r.claimed[u.id] && i < len(w.entities) && w.entities[i].ID == u.id && (lastStep || from != cellOf(&w.entities[i])) {
+			w.castOnMarch(i)
+		}
 	case unitStrike:
 		e := &w.entities[i]
 		lands := e.swingBegun() && e.AttackCountdown <= 1
 		w.strikeUnit(i, u.still, r.obs)
+		if e.HasBodyTarget && e.AttackPhase != AttackCharging {
+			e.BodyTarget, e.HasBodyTarget = 0, false
+		}
 		scratch.stale = scratch.stale || lands
 		w.settleWeaponKills(r.obs)
 	case unitRecovery:
