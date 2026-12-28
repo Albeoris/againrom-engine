@@ -362,11 +362,9 @@ func (w *World) armCastApproach(i int, c *bookCast, victim EntityID, pursue bool
 	return true
 }
 
-// walkCastApproach sends a walking caster to the aim of c: a player's order
-// as a move order of its own, a defender on its way to heal as a walk under
-// the defend order it keeps.
+// Defenders walk into range under their existing order.
 func (w *World) walkCastApproach(i int, c bookCast) {
-	if !w.escortHeals(w.entities[i], c) && !w.orderedTeleport(w.entities[i], c.Target, c.Spell) {
+	if !w.defendingCaster(i) && !w.escortHeals(w.entities[i], c) && !w.orderedTeleport(w.entities[i], c.Target, c.Spell) {
 		w.attachMoveOrder(i, c.X, c.Y, false)
 		return
 	}

@@ -91,14 +91,14 @@ func TestTargetPerceptionHasOneQuery(t *testing.T) {
 }
 
 // castChoiceFiles hold the cast choices that ask the perception query.
-var castChoiceFiles = []string{"pkg/sim/autocasttarget.go", "pkg/sim/autocastsetting.go", "pkg/sim/manualcast.go"}
+var castChoiceFiles = []string{"pkg/sim/autocasttarget.go", "pkg/sim/autocastsetting.go", "pkg/sim/manualcast.go", "pkg/sim/tacticalescape.go"}
 
 // sightPartCalls names each call in castChoiceFiles of a part the
 // perception query composes: a stamp, a lit cell or an invisibility test.
 func sightPartCalls(t *testing.T, files map[string]string) []string {
 	t.Helper()
 	parts := map[string]bool{"actorSight": true, "membersSight": true, "groupSight": true,
-		"sightShows": true, "invisible": true, "detectsInvisible": true}
+		"sightShows": true, "invisible": true, "detectsInvisible": true, "detectsFrom": true}
 	var out []string
 	for _, name := range castChoiceFiles {
 		source, ok := files[name]
@@ -126,10 +126,11 @@ func TestSightPartScanNamesEachCall(t *testing.T) {
 	got := sightPartCalls(t, map[string]string{
 		"pkg/sim/autocasttarget.go": "package sim\nfunc f(w *W) bool { return w.sightShows(w.actorSight(0), c) }\n",
 		"pkg/sim/manualcast.go":     "package sim\nfunc g(w *W) bool { return w.perceives(q) && w.invisible(1) }\n",
+		"pkg/sim/tacticalescape.go": "package sim\nfunc f(e *E) bool { return e.detectsFrom(c, d) }\n",
 		"pkg/sim/sight.go":          "package sim\nfunc h(w *W) bool { return w.sightShows(nil, c) }\n",
 	})
 	want := []string{"pkg/sim/autocasttarget.go: actorSight", "pkg/sim/autocasttarget.go: sightShows",
-		"pkg/sim/manualcast.go: invisible"}
+		"pkg/sim/manualcast.go: invisible", "pkg/sim/tacticalescape.go: detectsFrom"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("sightPartCalls = %v", got)
 	}

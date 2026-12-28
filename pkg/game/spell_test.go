@@ -359,7 +359,7 @@ func TestSelectedSpellbookFoldsEveryKnowerAndKeepsPrimaryUnavailableEntries(t *t
 		return pic
 	}
 	want := []ui.SpellEntry{
-		{ID: 26, Name: "Teleport", PointTarget: true, Autocast: true, Icon: pic, ManualOnly: true,
+		{ID: 26, Name: "Teleport", PointTarget: true, Autocast: true, Icon: pic,
 			Info: []string{"Teleport", "Mana cost: 90", "Range: 13-90"}},
 		{ID: 6, Name: "Heal", Autocast: true, BookUnitTarget: true, SelfCastable: true, Icon: pic, Info: []string{"Heal", "Mana cost: 91", "Range: 8-91"}},
 		{ID: 89, Name: "Custom", Unavailable: true, Icon: pic, Info: []string{"Custom", "Mana cost: 2", "Range: 3"}},
@@ -381,7 +381,7 @@ func TestSelectedSpellbookFoldsEveryKnowerAndKeepsPrimaryUnavailableEntries(t *t
 		t.Fatalf("icon lookups = %v, want one per catalog entry", icons)
 	}
 	got, fixed = selectedSpellbook(testFirstGame, sim.Rules{}, selected[:1], table, names, testSpellPopupWords(), nil, originalBookIDs)
-	want[0] = ui.SpellEntry{ID: 26, Name: "Teleport", Unavailable: true, ManualOnly: true,
+	want[0] = ui.SpellEntry{ID: 26, Name: "Teleport", Unavailable: true,
 		Info: []string{"Teleport", "Mana cost: 30", "Range: 9"}}
 	want[1] = ui.SpellEntry{ID: 6, Name: "Heal", Unavailable: true,
 		Info: []string{"Heal", "Mana cost: 10", "Range: 6"}}
@@ -392,7 +392,7 @@ func TestSelectedSpellbookFoldsEveryKnowerAndKeepsPrimaryUnavailableEntries(t *t
 	selected[0].AutoSpell = 6
 	selected[1].Book.Slots[5] = sim.BookSpell{Range: 11, ManaCost: 5}
 	got, _ = selectedSpellbook(testFirstGame, sim.Rules{}, selected, table, names, testSpellPopupWords(), nil, originalBookIDs)
-	want[0] = ui.SpellEntry{ID: 26, Name: "Teleport", PointTarget: true, ManualOnly: true,
+	want[0] = ui.SpellEntry{ID: 26, Name: "Teleport", PointTarget: true,
 		Info: []string{"Teleport", "Mana cost: 90", "Range: 13-90"}}
 	want[1] = ui.SpellEntry{ID: 6, Name: "Heal", Autocast: true, BookUnitTarget: true, SelfCastable: true,
 		Info: []string{"Heal", "Mana cost: 91", "Range: 11-91"}}
@@ -540,7 +540,7 @@ func TestThePopupStatesTheRecordAtTheCastPower(t *testing.T) {
 
 func TestAutocastShownAppliesTheQueueInOrderPerEntity(t *testing.T) {
 	mw := &mapWorld{}
-	if got := mw.autocastShown(1, 6); got != 6 {
+	if got := mw.autocastShown(sim.Entity{ID: 1, AutoSpell: 6}).AutoSpell; got != 6 {
 		t.Fatalf("an empty queue shows %d, want the World's 6", got)
 	}
 	mw.pending = []sim.Command{
@@ -550,14 +550,14 @@ func TestAutocastShownAppliesTheQueueInOrderPerEntity(t *testing.T) {
 	for _, c := range []struct {
 		id   sim.EntityID
 		cur  uint16
-		want uint32
+		want uint16
 	}{{1, 6, 9}, {2, 0, 7}, {3, 4, 4}} {
-		if got := mw.autocastShown(c.id, c.cur); got != c.want {
+		if got := mw.autocastShown(sim.Entity{ID: c.id, AutoSpell: c.cur}).AutoSpell; got != c.want {
 			t.Errorf("entity %d shows %d, want %d", c.id, got, c.want)
 		}
 	}
 	mw.pending = []sim.Command{sim.Autocast(1, 1), sim.Autocast(1, 0)}
-	if got := mw.autocastShown(1, 6); got != 0 {
+	if got := mw.autocastShown(sim.Entity{ID: 1, AutoSpell: 6}).AutoSpell; got != 0 {
 		t.Errorf("on then off shows %d, want 0", got)
 	}
 	a, b, _ := lockstepFixturePair(t)
@@ -568,11 +568,37 @@ func TestAutocastShownAppliesTheQueueInOrderPerEntity(t *testing.T) {
 		}
 		lockstepAdvancePair(t, a, b, 1)
 		e, _ := a.entity(1)
-		if got := a.autocastShown(1, e.AutoSpell); got != want || a.world.Hash() != b.world.Hash() {
+		if got := uint32(a.autocastShown(e).AutoSpell); got != want || a.world.Hash() != b.world.Hash() {
 			t.Fatalf("turn %d: mark %d, want %d, hashes %x %x", turn, got, want, a.world.Hash(), b.world.Hash())
 		}
 	}
 	if e, _ := a.entity(1); e.AutoSpell != 0 || len(a.ordersNotCarried()) != 0 {
 		t.Fatal("second toggle did not settle")
 	}
+}
+
+func TestAutocastShownKeepsEditsInFlight(t *testing.T) {
+	mw := castOrderFront(t).live
+	mw.world.SetRules(mw.world.Rules().WithPartyTactics())
+	e, _ := mw.entity(1)
+	edit := func(reserve uint16) []sim.Command {
+		return []sim.Command{sim.ConfigureAutocast(1, 6, sim.AutoSpellRule{Enabled: true, Priority: 1, Reserve: reserve})}
+	}
+	mw.lockstep = &turnSchedule{localSlot: 1, nextTurn: 4, packets: map[uint64]map[uint32]TurnPacket{
+		4: {1: {Commands: edit(10)}},
+		5: {1: {Commands: edit(20)}, 2: {Commands: edit(80)}},
+	}}
+	verify := func(want uint16) {
+		t.Helper()
+		if got := mw.autocastShown(e).AutoSpells[5].Reserve; got != want {
+			t.Fatalf("preview showed reserve %d, want %d", got, want)
+		}
+	}
+	verify(20)
+	mw.lockstep.unsent.Commands = edit(30)
+	verify(30)
+	mw.pending = edit(40)
+	verify(40)
+	mw.pendingIgnored = []bool{true}
+	verify(30)
 }

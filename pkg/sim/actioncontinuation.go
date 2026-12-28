@@ -56,6 +56,8 @@ type ActorContinuation struct {
 	ActorState                                                  uint8
 	Retreat                                                     *RetreatContinuation `json:",omitempty"`
 	AttackTarget                                                EntityID
+	BodyTarget                                                  EntityID `json:",omitempty"`
+	HasBodyTarget                                               bool     `json:",omitempty"`
 	AttackTargetKind                                            AttackTargetKind
 	HasAttackTarget                                             bool
 	PendingAttackTarget                                         EntityID         `json:",omitempty"`
@@ -71,6 +73,10 @@ type ActorContinuation struct {
 	AttackCountdown                                             int32
 	CastWait                                                    uint16
 	AutoSpell                                                   uint16
+	AutoSpells                                                  AutoSpellSettings `json:",omitzero"`
+	SpellThreat                                                 actionSpellThreat `json:",omitzero"`
+	Tactics                                                     AutoTactics       `json:",omitzero"`
+	CastHistory                                                 AutoCastHistory   `json:",omitzero"`
 	ActionClock                                                 ActionClock
 	FlightRun                                                   *FlightRun `json:",omitempty"`
 	TeleportPrepared                                            uint64     `json:",omitempty"`
@@ -161,7 +167,7 @@ type BookContinuation struct {
 	X, Y                             int32
 	Remaining, Phase, Progress       uint8
 	Complete, AtCell, Retained, Paid bool
-	Repeats, Unbidden                bool `json:",omitempty"`
+	Repeats, Unbidden, OrderChanged  bool `json:",omitempty"`
 	// Flight is the actor's cast in flight when a draw rewrote the order
 	// under it; nil when it follows the order. SAV carries it in the actor
 	// fields, not in the continuation.
@@ -243,13 +249,14 @@ func (w *World) Actions() ActionContinuations {
 			Transit: e.Transit, TransitTotal: e.TransitTotal, Stride: e.Stride,
 			GroupSpeed: e.GroupSpeed, Facing: e.Facing, DesiredFacing: e.DesiredFacing,
 			TurnRemaining: e.TurnRemaining, TurnTotal: e.TurnTotal, TurnState: turn, ImportedMotion: m != nil && m.Current, MotionIssue: issue,
-			Route: w.Route(e.ID), ActorState: e.ActorState, AttackTarget: e.AttackTarget,
+			Route: w.Route(e.ID), ActorState: e.ActorState, AttackTarget: e.AttackTarget, BodyTarget: e.BodyTarget, HasBodyTarget: e.HasBodyTarget,
 			AttackTargetKind: e.AttackTargetKind, HasAttackTarget: e.HasAttackTarget,
 			PendingAttackTarget: e.PendingAttackTarget, PendingAttackTargetKind: e.PendingAttackTargetKind, HasPendingAttackTarget: e.HasPendingAttackTarget,
 			PendingAttackRow: e.PendingAttackRow, PendingOrder: e.PendingOrder,
 			AcquirePursuit: e.AcquirePursuit, PursuitIdle: e.PursuitIdle,
 			AttackPhase: e.AttackPhase, AttackCountdown: e.AttackCountdown, ClientClassFixed: e.ClientClassFixed,
-			CastWait: e.CastWait, AutoSpell: e.AutoSpell, ActionClock: e.ActionClock,
+			CastWait: e.CastWait, AutoSpell: e.AutoSpell, AutoSpells: e.AutoSpells, SpellThreat: e.SpellThreat, ActionClock: e.ActionClock,
+			Tactics: e.Tactics, CastHistory: e.CastHistory,
 			Withdraw: e.Withdraw, Wimpy: e.Wimpy, PatrolHeadX: e.PatrolHeadX, PatrolHeadY: e.PatrolHeadY,
 			PatrolTailX: e.PatrolTailX, PatrolTailY: e.PatrolTailY, PatrolLeg: e.PatrolLeg,
 			PostX: e.PostX, PostY: e.PostY, EscortTarget: e.EscortTarget,
@@ -280,7 +287,7 @@ func (w *World) Actions() ActionContinuations {
 	}
 	a.SessionVersion = 2
 	for _, c := range w.bookCasts {
-		b := BookContinuation{c.Caster, c.Target, c.Spell, c.X, c.Y, c.Remaining, uint8(c.Phase), c.Progress, c.Complete, c.AtCell, c.Retained, c.Paid, c.Repeats, c.Unbidden, nil}
+		b := BookContinuation{c.Caster, c.Target, c.Spell, c.X, c.Y, c.Remaining, uint8(c.Phase), c.Progress, c.Complete, c.AtCell, c.Retained, c.Paid, c.Repeats, c.Unbidden, c.OrderChanged, nil}
 		if c.HoldsFlight {
 			f := c.Flight
 			b.Flight = &f
@@ -348,6 +355,16 @@ func (a *ActionContinuations) RemapActors(ref func(EntityID, bool) (EntityID, er
 		}
 		if v.HasAttackTarget {
 			if err := apply(&v.AttackTarget, v.AttackTargetKind == AttackTargetStructure); err != nil {
+				return err
+			}
+		}
+		if v.HasBodyTarget {
+			if err := apply(&v.BodyTarget, false); err != nil {
+				return err
+			}
+		}
+		if v.CastHistory.LastSpell != 0 {
+			if err := apply(&v.CastHistory.LastTarget, false); err != nil {
 				return err
 			}
 		}
@@ -568,6 +585,15 @@ func (w *World) restoreActions(a ActionContinuations, objects map[SavedObjectID]
 			e.Walk = *v.Walk
 		}
 		e.AttackPhase, e.AttackCountdown, e.CastWait, e.AutoSpell = v.AttackPhase, v.AttackCountdown, v.CastWait, v.AutoSpell
+		e.AutoSpells, e.SpellThreat = v.AutoSpells, v.SpellThreat
+		e.Tactics, e.CastHistory = v.Tactics, v.CastHistory
+		e.BodyTarget, e.HasBodyTarget = v.BodyTarget, v.HasBodyTarget
+		if !e.validBodyStrike() || e.HasBodyTarget && indexOfEntity(n.entities, e.BodyTarget) < 0 {
+			return fmt.Errorf("sim: invalid body strike for actor %d", e.ID)
+		}
+		if !e.validAutoSpells() {
+			return fmt.Errorf("sim: invalid current automatic spells for actor %d", e.ID)
+		}
 		e.ActionClock, e.Withdraw, e.Wimpy = v.ActionClock, v.Withdraw, v.Wimpy
 		if (v.Current == nil || !v.Current.SprayAtStart) && n.sprayAtStart(*e) && !n.swingHasRay(*e) {
 			e.HeldCastSpell, e.HeldCastLevel = e.WeaponSpell, e.WeaponSpellLevel
@@ -695,7 +721,7 @@ func (w *World) restoreActions(a ActionContinuations, objects map[SavedObjectID]
 	}
 	n.bookCasts = nil
 	for _, v := range a.Books {
-		c := bookCast{v.Caster, v.Target, v.Spell, v.X, v.Y, v.Remaining, bookPhase(v.Phase), v.Progress, v.Complete, v.AtCell, v.Retained, v.Paid, v.Repeats, v.Unbidden, ActorCast{}, false}
+		c := bookCast{v.Caster, v.Target, v.Spell, v.X, v.Y, v.Remaining, bookPhase(v.Phase), v.Progress, v.Complete, v.AtCell, v.Retained, v.Paid, v.Repeats, v.Unbidden, v.OrderChanged, ActorCast{}, false}
 		if v.Flight != nil {
 			c.Flight, c.HoldsFlight = *v.Flight, true
 		}

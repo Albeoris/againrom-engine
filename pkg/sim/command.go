@@ -114,6 +114,14 @@ func Autocast(entity EntityID, spell SpellID) Command {
 	return Command{Kind: KindAutocast, Entity: entity, X: int32(spell)}
 }
 
+func ConfigureAutocast(entity EntityID, spell SpellID, rule AutoSpellRule) Command {
+	return Command{Kind: KindAutocast, Entity: entity, X: int32(spell), Y: int32(autoSpellEdit | rule.flags() | uint32(rule.Priority)<<8 | uint32(rule.EmergencyHP)), Spell: rule.Reserve}
+}
+
+func ConfigureTactic(entity EntityID, spell SpellID, field, value uint8) Command {
+	return Command{Kind: KindAutocast, Entity: entity, X: int32(spell), Y: autoTacticEdit | int32(field)<<8 | int32(value)}
+}
+
 // Equip wears the container item at item in equipment slot slot.
 func Equip(actor EntityID, item ItemSlot, slot EquipSlot) Command {
 	return Command{Kind: KindEquip, Entity: actor, X: int32(item), Y: int32(slot)}

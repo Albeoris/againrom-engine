@@ -74,6 +74,27 @@ func coldIdentityTown(t *testing.T, raw []byte) *FrontEnd {
 	return cold
 }
 
+func TestAutoSpellsTownSAVKeepsEachMemberSettings(t *testing.T) {
+	f := coldIdentityTown(t, identityTownSave(t))
+	for i := range f.Carried {
+		p := &f.Carried[i]
+		p.AutoSpells[3] = sim.AutoSpellRule{Enabled: i == 0, Priority: 2, Always: true, Percent: true, Reserve: 15}
+		p.AutoSpells[23] = sim.AutoSpellRule{Enabled: true, Priority: 4, EmergencyHP: uint8(35 + i)}
+		p.AutoSpell = p.AutoSpells.Primary()
+		p.Tactics.Mage.Target = uint8(sim.TargetThreatSelf + i)
+		p.Tactics.Spells[3].Priority = uint8(i)
+	}
+	cold := coldIdentityTown(t, exportTown(t, f))
+	if len(cold.Carried) != 2 || len(f.Carried) != 2 {
+		t.Fatal("expected a hero and a companion")
+	}
+	for i, got := range cold.Carried {
+		if want := f.Carried[i]; got.AutoSpells != want.AutoSpells || got.AutoSpell != want.AutoSpell || got.Tactics != want.Tactics {
+			t.Fatalf("member %d lost automatic spells at town LOAD", i)
+		}
+	}
+}
+
 // checkIdentityRecords: the file's records hold the companion as the
 // original's addition producer builds him: his identity 22 in U148, the
 // Humans row of serverID 10220, the main skill of a `_Hero` template, in a

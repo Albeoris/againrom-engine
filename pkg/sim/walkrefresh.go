@@ -90,13 +90,20 @@ func (w *World) endBlockedWaits() {
 	}
 }
 
-// besideClosedCell reports that entity i stands next to goal while goal is
-// closed to it: a walk there is refused on its first pass, and the unit stands
-// until the Group pass sends it again (MOVE-181, AI-1221, R2-ENGINE-1970). The
-// walk of a player keeps its target through that stand (DIV-2561). s is the
-// walk's settled grid, nil outside a walk.
+// besideClosedCell tests the adjacent goal on the settled grid, or with
+// nil outside a walk (MOVE-181, AI-1221, R2-ENGINE-1970).
 func (w *World) besideClosedCell(s *routeScratch, i int, goal cell) bool {
 	return cellOf(&w.entities[i]).chebyshevTo(goal) == 1 && !w.placementOpenOn(s, i, goal.x, goal.y)
+}
+
+// Only the member's own destination can complete the march (DIV-2561).
+func (w *World) playerMarch(i int, at cell) bool {
+	e := &w.entities[i]
+	if !w.HumanOwner(e.Owner) || !w.marchesOn(i) || e.hasQueuedOrder() || e.HasEscortTarget || e.Retreat.Known || w.usingStructure(e.ID) || !w.hasMarchOrder(i) {
+		return false
+	}
+	o := w.savedOrder(e.ID)
+	return o != nil && o.walkCell() == at
 }
 
 // blockedVerdict is the blocked-cell verdict for asker i at cell c

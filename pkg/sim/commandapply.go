@@ -187,9 +187,6 @@ func (w *World) applyCommands(cmds []Command, obs *castObs) map[EntityID]bool {
 			}
 			w.leaveSupport(i)
 			w.storeOrder(i, c)
-			// A MOVEMENT ORDER IN FORCE KEEPS THE AUTOMATIC CAST AWAY: the
-			// sweep acts only at the moment a player's cast would act at once
-			// (autoCastMoment), so no unit casts on the move (owner).
 		case KindKill:
 			// Nothing is done to a unit that is already dead — not the health,
 			// which would deepen it, and not the order, which it does not hold.
@@ -327,15 +324,19 @@ func (w *World) applyCommands(cmds []Command, obs *castObs) map[EntityID]bool {
 			}
 			w.reclassAfterEquipment(i, false)
 		case KindAutocast:
-			// The whole arm, on castSpell's own precedent below: a value
-			// is stored and nothing is resolved. Setting it does NOT
-			// reset the wait, so a spell put on repeat casts on the next
-			// tick the caster can afford it rather than after a period
-			// nobody asked for.
-			if c.X <= 0 || c.X > 0xffff {
-				w.entities[i].AutoSpell = 0
-			} else {
-				w.entities[i].AutoSpell = uint16(c.X)
+			was := e.Tactics.Mage
+			if !e.ApplyAutocast(w, c) {
+				continue
+			}
+			if was.PreserveHiding == 0 && e.Tactics.Mage.PreserveHiding != 0 {
+				w.protectHiddenOrders(i)
+			}
+			if was.EscortDistance != e.Tactics.Mage.EscortDistance && e.HasEscortTarget && w.playerControlledUnit(*e) {
+				if e.HasTarget && !e.HasAttackTarget && !w.orderState(e).booked() && !e.hasQueuedOrder() {
+					w.clearOrder(i)
+				}
+				e.EscortRange = e.Tactics.Mage.escortRange()
+				w.syncSavedActorCommand(i)
 			}
 		case KindCast, KindCastAt:
 			if w.orderManualCast(i, c) {

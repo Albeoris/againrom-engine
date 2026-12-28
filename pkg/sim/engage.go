@@ -860,6 +860,7 @@ func (w *World) attachAttack(i int, victim EntityID, kind AttackTargetKind, queu
 			e.clearTurn()
 			e.Pursuit = PursuitSearch{}
 		}
+		e.BodyTarget, e.HasBodyTarget = 0, false
 		e.AttackTarget, e.HasAttackTarget = victim, true
 		e.AttackTargetKind = kind
 		e.AttackPhase, e.AttackCountdown = AttackReady, 0

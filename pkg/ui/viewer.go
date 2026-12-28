@@ -1136,9 +1136,14 @@ type Viewer struct {
 
 	// autocastSink is SetAutocastSink's own value (spellbook.go): where the
 	// autocast toggle leaves this package, nil for a viewer never given one.
-	autocastSink MapAutocast
+	autocastSink  MapAutocast
+	autocastPress windowRun
+	autocastTab   int
+	mageSettings  []MageAutocast
+	tacticSink    func(owner, spell uint32, field, value uint8)
 	// weaponSwapSink is SetWeaponSwapSink's own value (qolkeys.go).
 	weaponSwapSink MapWeaponSwap
+	weapons        weaponChooser
 	heroReturnSink MapHeroReturn
 	// formationSink is SetFormationSink's own value (formationcommand.go):
 	// where Ctrl+F leaves this package, nil for a standalone viewer.

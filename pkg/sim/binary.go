@@ -2240,6 +2240,9 @@ func (w *World) MarshalBinaryInto(dst []byte) ([]byte, error) {
 		if !e.WeaponPractice.Valid() {
 			return nil, fmt.Errorf("sim: invalid weapon practice for actor %d", e.ID)
 		}
+		if !e.validAutoSpells() {
+			return nil, fmt.Errorf("sim: invalid automatic spells for actor %d", e.ID)
+		}
 		if e.Alive() && w.hasMissingTargetCast(&e) {
 			return nil, fmt.Errorf("sim: actor %d retains an unresolved cast target", e.ID)
 		}
@@ -2449,6 +2452,7 @@ func (w *World) CopyCarriedInputs(src *World) {
 // record bytes and failing the second, and truncated and over-long stay the same
 // comparison.
 func (w *World) UnmarshalBinary(data []byte) error {
+	data = currentPartyForm(data)
 	digest, zero := w.formDigest(data)
 	proven := zero && provenForms.has(digest)
 	next := *w

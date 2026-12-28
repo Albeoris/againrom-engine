@@ -10,6 +10,7 @@ import (
 	"againrom/pkg/data"
 	"againrom/pkg/mapload"
 	"againrom/pkg/sim"
+	"againrom/pkg/ui"
 )
 
 // heldPair is what a unit holds in its two hands: equipment slot 1, the
@@ -19,25 +20,28 @@ type heldPair struct {
 	weapon, shield sim.ItemInstance
 }
 
-// weaponSwapState is the weapon swap's memory and its unfinished swaps. It is
-// App state on the running mapWorld and is not hashed. The previous pair rides
-// in the SAV supplement as weaponMemoryRow rows; a file with none, as an
-// original's, starts every unit with no previous weapon (DIV-2948).
+// SAV stores each fighter's previous pair and rule outside the world hash (DIV-2948).
 type weaponSwapState struct {
 	// seen is the pair each party member held at the last observation;
 	// previous is the pair it held before its weapon last changed.
 	seen, previous map[sim.EntityID]heldPair
 	plans          []weaponSwapPlan
+	rules          map[sim.EntityID]weaponRule
+	auto           map[sim.EntityID]weaponAutoState
+	panelID        sim.EntityID
+	panel          ui.WeaponPanel
+	panelValid     bool
+	portrait       data.ItemCode
 }
 
-// weaponSwapPlan is one unit's swap in progress. Each step is one command
-// whose container index is read from the state the previous command left, so
-// a step waits until the tick after the one it was queued for.
+// Each step reads the pack left by its predecessor. An attack waits for the new reach.
 type weaponSwapPlan struct {
-	id     sim.EntityID
-	want   heldPair
-	stage  int
-	issued uint64
+	id        sim.EntityID
+	want      heldPair
+	stage     int
+	issued    uint64
+	automatic bool
+	attack    *sim.Command
 }
 
 // swapMember is the party member a swap may act on: the population with a
@@ -83,10 +87,13 @@ func (mw *mapWorld) observeWeapons() {
 		if s.previous == nil {
 			s.previous = make(map[sim.EntityID]heldPair)
 		}
-		if old, had := s.seen[id]; had && !old.weapon.Empty() && !sim.SameUnit(old.weapon, cur.weapon, sim.UnitWorn) {
-			s.previous[id] = old
+		old, had := s.seen[id]
+		if !had || !sim.SameUnit(old.weapon, cur.weapon, sim.UnitWorn) || !sim.SameUnit(old.shield, cur.shield, sim.UnitWorn) {
+			mw.observeHands(id, old, cur, had)
 		}
-		s.seen[id] = cur
+		if mw.weaponSetsEnabled() {
+			mw.checkReserve(id, cur)
+		}
 	}
 }
 
@@ -105,24 +112,46 @@ const maxWeaponMemoryRows = 32767
 // longer in the pack writes no row; a previous shield gone writes none, which
 // W treats as a pair with no shield.
 type weaponMemoryRow struct {
-	Unit     sim.EntityID
-	Weapon   uint16
-	WeaponAt int32
-	Shield   uint16 `json:",omitempty"`
-	ShieldAt int32  `json:",omitempty"`
+	Unit       sim.EntityID
+	Weapon     uint16
+	WeaponAt   int32
+	Shield     uint16          `json:",omitempty"`
+	ShieldAt   int32           `json:",omitempty"`
+	Rule       *weaponRule     `json:",omitempty"`
+	Memory     weaponAutoState `json:",omitzero"`
+	NextShield uint16          `json:",omitempty"`
+	NextAt     int32           `json:",omitempty"`
 }
 
 // weaponMemoryRows is the memory as SAV rows, in unit order.
 func (mw *mapWorld) weaponMemoryRows() []weaponMemoryRow {
 	s := &mw.weaponSwap
 	var rows []weaponMemoryRow
-	for _, id := range slices.Sorted(maps.Keys(s.previous)) {
+	actors := slices.AppendSeq(slices.Collect(maps.Keys(s.previous)), maps.Keys(s.rules))
+	slices.Sort(actors)
+	for _, id := range slices.Compact(actors) {
 		want := s.previous[id]
 		at := mw.packIndex(id, want.weapon)
+		row := weaponMemoryRow{Unit: id}
+		if r, ok := s.rules[id]; ok {
+			row.Rule = &r
+			row.Memory = s.auto[id]
+		}
 		if at < 0 || want.weapon.Code == 0 {
+			if row.Rule != nil {
+				row.Rule.UsingReserve = false
+				rows = append(rows, row)
+			}
 			continue
 		}
-		row := weaponMemoryRow{Unit: id, Weapon: want.weapon.Code, WeaponAt: int32(at)}
+		row.Weapon, row.WeaponAt = want.weapon.Code, int32(at)
+		for _, p := range s.plans {
+			if p.id == id && p.stage == sim.HandStageShield && !p.want.shield.Empty() && mw.weaponSetsEnabled() {
+				if idx := mw.packIndex(id, p.want.shield); idx >= 0 {
+					row.NextShield, row.NextAt = p.want.shield.Code, int32(idx)
+				}
+			}
+		}
 		if want.shield.Code != 0 {
 			worn, ok := mw.world.EquippedItems(id)
 			if ok && sim.SameUnit(worn[1], want.shield, sim.UnitWorn) {
@@ -149,8 +178,20 @@ func (mw *mapWorld) restoreWeaponMemory(rows []weaponMemoryRow, unit func(sim.En
 		if !ok {
 			continue
 		}
+		if r.Rule != nil {
+			s.setRule(id, *r.Rule)
+			s.remember(id, r.Memory)
+		}
+		if r.Weapon == 0 {
+			continue
+		}
 		weapon, ok := mw.packItem(id, r.WeaponAt, r.Weapon)
 		if !ok {
+			if r.Rule != nil {
+				rule := *r.Rule
+				rule.UsingReserve = false
+				s.setRule(id, rule)
+			}
 			continue
 		}
 		pair := heldPair{weapon: weapon}
@@ -165,6 +206,16 @@ func (mw *mapWorld) restoreWeaponMemory(rows []weaponMemoryRow, unit func(sim.En
 			s.previous = make(map[sim.EntityID]heldPair)
 		}
 		s.previous[id] = pair
+		if r.NextShield != 0 && mw.weaponSetsEnabled() {
+			if shield, ok := mw.packItem(id, r.NextAt, r.NextShield); ok {
+				worn, _ := mw.world.EquippedItems(id)
+				target := worn[0]
+				if slices.ContainsFunc(mw.ordersNotCarried(), func(c sim.Command) bool { return c.Entity == id && c.Kind == sim.KindEquip && c.Y == 1 }) {
+					target = pair.weapon
+				}
+				s.plans = append(s.plans, weaponSwapPlan{id: id, want: heldPair{weapon: target, shield: shield}, stage: sim.HandStageShield, issued: ^uint64(0)})
+			}
+		}
 	}
 }
 
@@ -244,7 +295,11 @@ func validateWeaponMemory(a *currentActionData) error {
 		return fmt.Errorf("current weapon memory exceeds its bound")
 	}
 	for _, r := range rows {
-		if r.Weapon == 0 || r.WeaponAt < 0 || r.ShieldAt < shieldWornAt || r.Shield == 0 && r.ShieldAt != 0 {
+		if r.Rule != nil && !r.Rule.Valid() || !r.Memory.Valid() || r.NextAt < 0 || r.NextShield == 0 && r.NextAt != 0 {
+			return fmt.Errorf("invalid weapon set for actor %d", r.Unit)
+		}
+		empty := r.Rule != nil && !r.Rule.UsingReserve && r.WeaponAt == 0 && r.Shield == 0 && r.NextShield == 0
+		if r.Weapon == 0 && !empty || r.WeaponAt < 0 || r.ShieldAt < shieldWornAt || r.Shield == 0 && r.ShieldAt != 0 {
 			return fmt.Errorf("invalid current weapon memory row for actor %d", r.Unit)
 		}
 	}
@@ -270,13 +325,22 @@ func (mw *mapWorld) swapWeapons(ids []uint32) {
 		if mw.swapHandSets(id) {
 			continue
 		}
-		if slices.ContainsFunc(s.plans, func(p weaponSwapPlan) bool { return p.id == id }) {
-			continue
+		if s.swapping(id) {
+			if !mw.weaponSetsEnabled() || mw.inventoryOrderPending(id) {
+				continue
+			}
+			s.plans = slices.DeleteFunc(s.plans, func(p weaponSwapPlan) bool {
+				return p.id == id && p.automatic && sim.SameUnit(s.seen[id].weapon, p.want.weapon, sim.UnitWorn)
+			})
+			if s.swapping(id) {
+				continue
+			}
 		}
 		want, ok := s.previous[id]
 		if !ok || want.weapon.Empty() || mw.packIndex(id, want.weapon) < 0 {
 			continue
 		}
+		mw.holdWeaponChoice(id)
 		s.plans = append(s.plans, weaponSwapPlan{id: id, want: want, issued: ^uint64(0)})
 	}
 	mw.advanceWeaponSwaps()
@@ -353,16 +417,7 @@ func (mw *mapWorld) swapWears(member mapload.PartyMember, item sim.ItemInstance,
 
 // packIndex is the first element of id's pack holding item, or -1.
 func (mw *mapWorld) packIndex(id sim.EntityID, item sim.ItemInstance) int {
-	stacks, ok := mw.world.CarriedStacks(id)
-	if !ok {
-		return -1
-	}
-	for i, st := range stacks {
-		if st.Count > 0 && sim.SameUnit(st.Instance(), item, sim.UnitWorn) {
-			return i
-		}
-	}
-	return -1
+	return mw.world.CarriedUnitIndex(id, item)
 }
 
 // inventoryOrderPending reports whether a pending order of id's can change

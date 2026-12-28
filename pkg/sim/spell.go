@@ -2,6 +2,7 @@ package sim
 
 import (
 	"fmt"
+	"iter"
 	"slices"
 	"sort"
 
@@ -1084,10 +1085,10 @@ func (w *World) castSpell(ci int, victim EntityID, spellID uint32, obs *castObs)
 	if refusal != "" {
 		return false
 	}
-	if s := w.orderStateAt(ci); s.book != castNone {
-		rule.unbidden = w.bookCasts[s.bookAt].Unbidden
-	}
 	vi := indexOfEntity(w.entities, victim)
+	if s := w.orderStateAt(ci); s.book != castNone && vi >= 0 {
+		rule.unbidden = w.bookCasts[s.bookAt].Unbidden && (!w.rules.PartyTactics() || w.entities[vi].Owner == caster.Owner)
+	}
 	if vi < 0 || !rule.Restorative && !w.spellReleasesAt(w.entities[vi], rule) {
 		return false
 	}
@@ -1382,7 +1383,7 @@ func (w *World) releaseWeaponSpell(ai, ti int, rule SpellRule, obs *castObs) {
 		return
 	}
 	// 3. neither reach nor sight is tested again: the attack admitted the cast
-	// at withinAttackRange, and a victim that has walked off since is still
+	// at closedOn, and a victim that has walked off since is still
 	// hit, as a book cast's release is (R2-ENGINE-1138; first game MAGIC-403).
 	// 4. and the row must actually land: weaponSpellApply's own refusals.
 	w.landWeaponSpell(ai, ti, rule, obs)
@@ -1568,9 +1569,10 @@ type bookCast struct {
 	// one that casts at its cell again with no victim, and the Heal the group
 	// pass stores for a player's healer, which keeps his Group's order.
 	Repeats bool
-	// Unbidden marks the automatic cast of a player who is his own enemy at
-	// a unit of his (startUnbidden).
+	// An automatic player cast is rechecked if the caster becomes invisible.
 	Unbidden bool
+	// A new order during automatic Teleport replaces the landing decision.
+	OrderChanged bool
 	// Flight is the actor's cast in flight once a draw has rewritten the
 	// order under it (HoldsFlight); the fields above are the order's.
 	Flight      ActorCast
@@ -1729,11 +1731,15 @@ func (w *World) aimFine(aim areaAim, x, y int32) AimFine {
 // (MAGIC-REACH-180).
 func (w *World) withinCastReach(caster, target *Entity, reach int64, test castReachTest) bool {
 	if test == reachChoice {
-		a := castReachEnd{id: caster.ID, x: caster.X, y: caster.Y, size: caster.TokenSize}
-		b := castReachEnd{id: target.ID, x: target.X, y: target.Y, size: target.TokenSize}
-		return choiceReaches[w.game.choiceReach](a, b, reach)
+		return w.castChoiceReaches(caster, target, CellPoint{target.X, target.Y}, reach)
 	}
 	return caster.ID == target.ID || int64(w.targetEdgeDistance(*caster, *target)) <= reach
+}
+
+func (w *World) castChoiceReaches(caster, target *Entity, at CellPoint, reach int64) bool {
+	a := castReachEnd{id: caster.ID, x: caster.X, y: caster.Y, size: caster.TokenSize}
+	b := castReachEnd{id: target.ID, x: at.X, y: at.Y, size: target.TokenSize}
+	return choiceReaches[w.game.choiceReach](a, b, reach)
 }
 
 // choiceReaches are the measures of the automatic cast's candidate: the gap of
@@ -2110,6 +2116,13 @@ func (w *World) stepBookCast(id EntityID, obs *castObs) (released bool) {
 		w.bookCasts = append(w.bookCasts[:i], w.bookCasts[i+1:]...)
 		return false
 	}
+	if !c.Paid && (c.Phase == bookPending || c.Phase == bookApproach || c.Phase == bookCharging) && w.hiddenBookCast(ci, *c) {
+		if c.Phase == bookApproach && w.approachHeld(ci, *c) {
+			w.clearOrder(ci)
+		}
+		w.bookCasts = append(w.bookCasts[:i], w.bookCasts[i+1:]...)
+		return false
+	}
 	if c.Phase == bookCharging || c.Phase == bookRelaxing {
 		w.holdSpell(c.Caster, c.flight().Spell)
 	}
@@ -2297,8 +2310,7 @@ func (w *World) stepBookCast(id EntityID, obs *castObs) (released bool) {
 		return false
 	}
 	state := *c
-	refusal := w.releaseBookRefusal(ci, state)
-	f = state.flight()
+	aim, refusal := w.releaseBookAim(ci, state)
 	if isManaRefusal(refusal) {
 		if w.refuseCastMana(i) {
 			return false
@@ -2312,21 +2324,20 @@ func (w *World) stepBookCast(id EntityID, obs *castObs) (released bool) {
 		w.bookCasts = append(w.bookCasts[:i], w.bookCasts[i+1:]...)
 		return false
 	}
-	// The release reads no result of the application: a paid cast that
-	// does nothing recovers as one that lands (MAGIC-540, MAGIC-406).
+	// A paid cast recovers even when it fails to land (MAGIC-540, MAGIC-406).
 	switch {
 	case refusal != "":
-	case f.AtCell:
-		w.castBookAt(ci, f.X, f.Y, uint32(f.Spell), obs)
+	case aim.AtCell:
+		w.castBookAt(ci, aim.X, aim.Y, uint32(aim.Spell), obs)
 	default:
-		w.castSpell(ci, f.Target, uint32(f.Spell), obs)
+		w.castSpell(ci, aim.Target, uint32(aim.Spell), obs)
 	}
 	castIndex, castExists := w.bookCastIndex(state.Caster)
 	ci = indexOfEntity(w.entities, state.Caster)
 	if ci < 0 {
 		return false
 	}
-	rule, _ := w.findSpell(uint32(f.Spell))
+	rule, _ := w.findSpell(uint32(aim.Spell))
 	recovery := uint16(w.castRecoveryTicks(ci, originBook, rule))
 	// Application can fell any set of book casters in an area. clearFelled
 	// removes their records at the damage site, so the releasing record can
@@ -2340,9 +2351,12 @@ func (w *World) stepBookCast(id EntityID, obs *castObs) (released bool) {
 	if !castExists {
 		return false
 	}
-	if !state.Retained || w.entities[ci].HasTarget {
+	if !state.Retained || w.entities[ci].HasTarget || aim.escape != nil {
 		w.entities[ci].CastWait = recovery
 		w.bookCasts = append(w.bookCasts[:castIndex], w.bookCasts[castIndex+1:]...)
+		if aim.escape != nil && !state.OrderChanged {
+			w.afterEscape(ci, *aim.escape)
+		}
 		return true
 	}
 	w.entities[ci].CastWait = 0
@@ -2358,16 +2372,59 @@ func (w *World) stepBookCast(id EntityID, obs *castObs) (released bool) {
 	return true
 }
 
-// releaseBookRefusal is what the end of a wind-up asks before application.
-// A release repeats no mana, reach, facing or sight gate (MAGIC-403,
-// MAGIC-406), so it keeps only the target's state and the application's own
-// checks (MAGIC-404): a cast whose range test passed when it was decided
-// lands on a target that has since left the range, and a creature arms no
-// approach at release. This holds for both games.
-func (w *World) releaseBookRefusal(ci int, c bookCast) string {
+type bookAim struct {
+	ActorCast
+	escape *escapeSite
+}
+
+// Release skips reach and sight (MAGIC-403, MAGIC-406, MAGIC-404).
+// Automatic cell casts recheck the battlefield after the wind-up.
+func (w *World) releaseBookAim(ci int, c bookCast) (bookAim, string) {
+	f := bookAim{ActorCast: c.flight()}
 	r := c.flightRequest(ci)
 	r.aim.anyState = w.handCast(ci, c)
-	return w.castRefusal(r, true)
+	if refusal := w.castRefusal(r, true); refusal != "" || !w.rules.PartyTactics() {
+		return f, refusal
+	}
+	if w.hiddenBookCast(ci, c) {
+		return f, "preserve invisibility"
+	}
+	if c.Unbidden && !f.AtCell && areaRow(w.spellArm(f.Spell)).sacrifice {
+		caster := &w.entities[ci]
+		rule, _, _ := w.bookCastRow(*caster, r.spell, false)
+		p := w.releaseView(ci, sightRings)
+		if _, ok := p.sacrificeChoice(rule); !ok || f.Target != caster.ID {
+			return f, "unsafe automatic sacrifice"
+		}
+	}
+	if c.Unbidden && !f.AtCell && w.spellArm(f.Spell) == hidingArm {
+		caster := &w.entities[ci]
+		ti := indexOfEntity(w.entities, f.Target)
+		if ti < 0 || !w.autoCastArmAdmits(hidingArm, w.entities[ti]) {
+			return f, "invalid automatic hiding target"
+		}
+		rule, _, _ := w.bookCastRow(*caster, r.spell, false)
+		p := w.releaseView(ci, w.castReachOf(*caster, rule)+12)
+		view := p.escapeThreats(rule)
+		if _, ok := p.hidingBenefit(&view, ti, caster.AutoSpellRule(rule), false); !ok {
+			return f, "ineffective automatic invisibility"
+		}
+	}
+	if c.Unbidden && f.AtCell {
+		caster := &w.entities[ci]
+		rule, power, _ := w.bookCastRow(*caster, r.spell, true)
+		if rule.runsArm(teleportArm) {
+			p := w.releaseView(ci, w.castReachOf(*caster, rule)+12)
+			escape, safe := p.escapeLanding(rule, caster.AutoSpellRule(rule))
+			if !safe {
+				return f, "unsafe automatic teleport"
+			}
+			f.X, f.Y, f.escape = escape.at.X, escape.at.Y, &escape
+		} else if !w.safeAreaRelease(ci, rule, power, CellPoint{f.X, f.Y}) {
+			return f, "unsafe automatic area"
+		}
+	}
+	return f, ""
 }
 
 func (w *World) retainedBookRefusal(ci int, c bookCast) string {
@@ -2427,19 +2484,16 @@ func (w *World) decaySpellEffects() {
 	}
 }
 
-func (w *World) stepAutoCast(i int, claimed bool, obs *castObs) {
+func (w *World) stepAutoCast(i int, claimed bool, obs ...*castObs) (move castStep) {
 	if !w.rom2ActivityMask().actorActive(&w.entities[i]) {
 		return
 	}
-	// An armed row that may not run is cleared, so the front end's dashed
-	// border, drawn from AutoSpell, stands on no cell that never fires. An
-	// older save and a script can store one.
-	if id := w.entities[i].AutoSpell; id != 0 {
-		if rule, ok := w.findSpell(uint32(id)); ok && !autoCastable(rule) {
-			w.entities[i].AutoSpell = 0
+	if e := &w.entities[i]; e.AutoSpell != 0 {
+		if rule, ok := w.findSpell(uint32(e.AutoSpell)); ok && !autoCastable(rule) && !e.AutoSpells.rule(e.AutoSpell).Enabled {
+			e.AutoSpell = 0
 		}
 	}
-	if claimed || !w.autoCastMoment(i) || w.autoCastOrdered(i, obs) ||
+	if claimed || !w.autoCastMoment(i) || w.planAutoCast(i, &move, obs...) ||
 		w.walk.mageTurn && w.walk.mage == w.entities[i].ID && w.castByRule(i) {
 		return
 	}
@@ -2448,32 +2502,43 @@ func (w *World) stepAutoCast(i int, claimed bool, obs *castObs) {
 	if w.entities[i].HasAttackTarget || tickClocks[w.game.tickClock].scriptPassStep(w) {
 		w.autoCastSupport(i)
 	}
+	return move
 }
 
-// autoCastMoment reports the moment a player's cast order would act at once:
-// no order phase of any kind (no step, strike, cast, scroll or queued cast),
-// no move order in force and no attack order waiting. The automatic cast acts
-// only then, so no unit casts on the move (owner).
+// The last strike boundary admits a cast, but a destination held behind
+// that strike owns the next action. Only a pursuit can yield to the book.
 func (w *World) autoCastMoment(i int) bool {
+	return w.autoOrderMoment(i, false)
+}
+
+func (e *Entity) hasQueuedOrder() bool {
+	return e.PendingOrder.Stored || e.PendingOrder.Kind != PendingNone || e.HasPendingAttackTarget
+}
+
+func (w *World) autoOrderMoment(i int, weapon bool) bool {
 	e := &w.entities[i]
 	if e.PendingOrder.Stored || e.HasPendingAttackTarget || e.HasTarget && !e.HasAttackTarget {
 		return false
 	}
-	return w.orderStateAt(i).phase() == orderPhaseNone
+	if weapon || w.rules.PartyTactics() {
+		if e.PendingOrder.Kind != PendingNone || e.HasTarget && e.cycleLoaded() {
+			return false
+		}
+		if !e.HasTarget && !e.HasAttackTarget && isMage(*e) && w.playerControlledUnit(*e) && w.shortOfMove(i) {
+			return false
+		}
+	}
+	state := w.orderStateAt(i)
+	if weapon && !e.strikeAhead() {
+		state.strike = false
+		if e.HasAttackTarget {
+			state.step = false
+		}
+	}
+	return state.phase() == orderPhaseNone
 }
 
-// autoCastable reports whether AUTOMATIC selection may pick rule at all. A
-// player's own KindCast command reaches castSpell without asking.
-//
-// TELEPORT (26) IS EXCLUDED (owner). It has no sensible automatic behaviour:
-// the shipped row carries `Spell Defensive` and is not restorative, and
-// autoCastTarget answers such a row with the CASTER'S OWN id — so an
-// unbidden Teleport aims the caster at the cell it already stands on.
-// terrainOpen admits that cell, the arm writes the same X and Y back, clears
-// the caster's own walk order and route, and the row's 60 mana leaves the
-// pool for a move of zero. The route-following autocast that would have
-// given the row a use unbidden is deferred by the same ruling and is not
-// built here.
+// Legacy selections and computer support cannot choose a safe landing.
 func autoCastable(rule SpellRule) bool { return !spellArmOf(rule.arm()).manualOnly }
 
 // ageCastRecovery counts one step off unit i's recovery.
@@ -2618,48 +2683,30 @@ func (w *World) knownRestorative(ci int) (SpellRule, bool) {
 }
 
 func (w *World) autoCastOrder(ci int) []SpellRule {
-	// A unit Retreat keeps walking away from a living hostile casts nothing
-	// new: an automatic cast is not pre-existing action progress and must not
-	// starve the next away decision. With no living hostile in the flee radius
-	// the state runs the ordinary acquisition (AI-RETREAT-273) and the unit may
-	// heal or buff. Keep AutoSpell armed; existing wind-up/recovery advances
-	// independently.
+	// Retreat suspends new casts until no hostile remains in the flee
+	// radius (AI-RETREAT-273). The book stays armed.
 	if w.retreatFleeing(ci) {
 		return nil
 	}
-	// The sweep now visits every entity rather than only the armed ones, so the
-	// cheapest statement of "this one can cast nothing unbidden" stands first:
-	// nothing armed and an empty book leaves both arms below with nothing to
-	// find, and it is the state every entity in every world built before this
-	// story is in.
-	if w.entities[ci].AutoSpell == 0 && w.entities[ci].KnownSpells == 0 {
+	e := &w.entities[ci]
+	if e.AutoSpell == 0 && e.KnownSpells == 0 {
 		return nil
 	}
-	armed, hasArmed := SpellRule{}, false
-	if id := w.entities[ci].AutoSpell; id != 0 {
-		armed, hasArmed = w.bookSpell(w.entities[ci], uint32(id))
-		// A row automatic selection may not pick is not armed as far as this
-		// order is concerned (autoCastable, stepAutoCast above).
-		if hasArmed && !autoCastable(armed) {
-			hasArmed = false
-		}
-	}
-	if hasArmed && armed.Restorative {
-		return []SpellRule{armed}
-	}
 	var order []SpellRule
-	// An engaged mage tries its armed row first; the heal arm's mage never does.
-	armedFirst := hasArmed && w.engaged(ci) && !w.healArmRules(w.entities[ci])
-	if armedFirst {
+	for armed := range w.armedBook(e) {
 		order = append(order, armed)
+	}
+	legacy := len(order) != 0 && w.autoSpellSetting(e, e.AutoSpell).Priority == 0
+	if legacy && order[0].Restorative {
+		return order
 	}
 	// A computer mage's unbidden heal is supportCast's (AI-963, R2-ENGINE-2041).
-	_, computer := w.computerSupport(w.entities[ci])
-	if heal, ok := w.unarmedHeal(ci); ok && healArmIdles[w.game.healArm] && !computer && !underCommand(w.entities[ci]) && !w.shortOfMove(ci) && !w.inCombat(ci) {
+	_, computer := w.computerSupport(*e)
+	if heal, ok := w.unarmedHeal(ci); ok && healArmIdles[w.game.healArm] && !computer && !underCommand(*e) && !w.shortOfMove(ci) && !w.inCombat(ci) {
+		if legacy && (!w.engaged(ci) || w.healArmRules(*e)) {
+			return []SpellRule{heal, order[0]}
+		}
 		order = append(order, heal)
-	}
-	if hasArmed && !armedFirst {
-		order = append(order, armed)
 	}
 	return order
 }
@@ -2694,10 +2741,26 @@ func (w *World) autoCastRule(ci int, rule SpellRule, obs *castObs) bool {
 // his friend there, whatever he is to himself; a computer's mage follows the
 // apply arm.
 func (w *World) startUnbidden(ci int, c Command, start func(int, Command) bool) bool {
-	if !start(ci, c) {
+	r := manualRequestOf(ci, c)
+	if w.blocksHiddenCast(ci, r.aim.target, r.aim.atCell, r.spell) || !start(ci, c) {
 		return false
 	}
-	if s := w.orderStateAt(ci); s.book != castNone && w.unbiddenOwnTarget(ci, EntityID(uint32(c.X))) {
+	e := &w.entities[ci]
+	mark := r.aim.atCell || w.unbiddenOwnTarget(ci, r.aim.target)
+	if !mark && w.rules.PartyTactics() && !w.computerControlledUnit(*e) {
+		arm := w.spellArm(uint16(r.spell))
+		mark = arm == hidingArm || areaRow(arm).sacrifice
+		if !mark && castReveals(e.ID, r.aim.target, false) {
+			mark = e.Tactics.Mage.PreserveHiding != 0 || w.incomingSpell(e.ID, func(id EntityID, rule SpellRule) bool {
+				if !rule.runsArm(hidingArm) {
+					return false
+				}
+				source := indexOfEntity(w.entities, id)
+				return source >= 0 && w.preservesHidingFor(&w.entities[source], e)
+			})
+		}
+	}
+	if s := w.orderStateAt(ci); mark && s.book != castNone {
 		w.bookCasts[s.bookAt].Unbidden = true
 	}
 	return true
@@ -2767,13 +2830,8 @@ func (w *World) healAsksOn(ci int, c bookCast) bool {
 	return false
 }
 
-// autoCast is one unbidden attempt. It chooses a target and then reaches
-// castSpell — THE SAME ROUTINE A KindCast COMMAND REACHES — so an
-// autocast can do nothing a player could not have ordered by hand, and the
-// two cannot come to disagree about the refusals, the cost, the roll, the
-// mark or the award. The armed row and the idle heal go first; the human
-// player's mage then tries the Player's automatic-casting level, which is Off
-// in a first-game state that stores none (DIV-3006).
+// Automatic choices enter the ordinary book cast. Player support is the
+// fallback after the book and idle heal (DIV-3006).
 func (w *World) autoCast(ci int) {
 	if !w.autoCastOrdered(ci, nil) {
 		w.autoCastSupport(ci)
@@ -2786,22 +2844,42 @@ func (w *World) autoCastBars(ci int) bool {
 	return using || !isMage(w.entities[ci])
 }
 
-// autoCastOrdered tries the armed row and the first game's idle heal.
-func (w *World) autoCastOrdered(ci int, obs *castObs) bool {
+// Unedited single selections and computer mages keep their original order.
+func (w *World) autoCastOrdered(ci int, obs ...*castObs) bool {
+	return w.planAutoCast(ci, nil, obs...)
+}
+
+func (w *World) planAutoCast(ci int, move *castStep, observers ...*castObs) bool {
+	var obs *castObs
+	if len(observers) != 0 {
+		obs = observers[0]
+	}
 	if w.autoCastBars(ci) {
 		return false
 	}
+	e := &w.entities[ci]
 	order := w.autoCastOrder(ci)
-	if w.entities[ci].ActorState == actorStateSupport {
-		// Under L's order the caster runs the support routine alone.
-		order = nil
+	if len(order) > 0 && w.usesTactics(e) {
+		return w.tacticalCast(ci, order, move)
 	}
 	for _, rule := range order {
-		if w.autoCastRule(ci, rule, obs) {
+		if e.ActorState == actorStateSupport && (!w.autoSpellSetting(e, rule.ID).Enabled || !rule.Restorative && !rule.Defensive) {
+			continue
+		}
+		if autoCastable(rule) && w.autoCastRule(ci, rule, obs) {
 			return true
 		}
 	}
 	return false
+}
+
+func (w *World) usesTactics(e *Entity) bool {
+	if !w.rules.PartyTactics() || e.AutoSpell == 0 || w.computerControlledUnit(*e) {
+		return false
+	}
+	t := e.Tactics
+	t.Mage.PreserveHiding, t.Mage.EscortDistance = 0, 0
+	return e.AutoSpells.rule(e.AutoSpell).Enabled || t != (AutoTactics{})
 }
 
 // autoCastSupport tries the support choice of a mage no computer plays.
@@ -2855,18 +2933,39 @@ func (w *World) attackRange(ci int) int64 {
 	return int64(e.Reach)
 }
 
-// attackSpell is the selected book spell a mage fights with: one that goes at
-// foes and that he can pay for now (R2-ENGINE-2692, DIV-7080).
+func (w *World) armedAttacks(e *Entity) iter.Seq[SpellRule] {
+	return func(yield func(SpellRule) bool) {
+		if !skillMage(*e) {
+			return
+		}
+		floor := w.healFloor(e)
+		for rule := range w.armedBook(e) {
+			if !attacksFoes(rule) || flightWithoutSpeedRefusal(rule) != "" || !bookAffords(*e, rule) || floor > 0 && int64(e.Mana)-int64(rule.ManaCost) < floor {
+				continue
+			}
+			if e.HasAttackTarget && e.AttackTargetKind == AttackTargetUnit && w.autoSpellSetting(e, rule.ID).Enabled && w.autoSpellCovered(e, e.AttackTarget, rule) {
+				continue
+			}
+			if !yield(rule) {
+				return
+			}
+		}
+	}
+}
+
+// Approach until at least one affordable attack is in reach (R2-ENGINE-2692, DIV-7080).
 func (w *World) attackSpell(e Entity) (SpellRule, bool) {
-	id := uint32(e.AutoSpell)
-	if id == 0 {
-		return SpellRule{}, false
+	var best SpellRule
+	var reach int64
+	for rule := range w.armedAttacks(&e) {
+		if !w.autoSpellSetting(&e, rule.ID).Enabled {
+			return rule, true
+		}
+		if n := w.castReachOf(e, rule); best.ID == 0 || n > reach {
+			best, reach = rule, n
+		}
 	}
-	rule, ok := w.bookSpell(e, id)
-	if !ok {
-		return SpellRule{}, false
-	}
-	return rule, attacksFoes(rule) && flightWithoutSpeedRefusal(rule) == "" && skillMage(e) && bookAffords(e, rule)
+	return best, best.ID != 0
 }
 
 // castReachOf is the cast reach of rule for caster e at e's own power.
@@ -2878,12 +2977,8 @@ func (w *World) castReachOf(e Entity, rule SpellRule) int64 {
 	return spellRangeOf(w.rules, rule, spellPowerUnder(w.rules, rule, level, e.Mind), rangeCast)
 }
 
-// autoCastRefreshNum and autoCastRefreshDen are the owner's own re-cast
-// threshold: a standing buff is worth replacing once a tenth or less of a
-// fresh cast's duration is left on it. It is AUTHORED — no claim states
-// what the original tests before an unbidden buff — and it is stated as a
-// share of the duration THIS cast would grant, so a caster whose skill grew
-// measures against what it can do now rather than against a constant.
+// Refresh a buff with a tenth or less of a fresh cast's duration
+// remaining. The caster's current skill sets that duration.
 const autoCastRefreshNum, autoCastRefreshDen = 1, 10
 
 // autoCastImproves reports whether an unbidden cast of rule at the actor in
@@ -2947,6 +3042,12 @@ func (w *World) autoCastImproves(ti int, rule SpellRule, power int32) bool {
 }
 
 func (w *World) autoCastTarget(ci int, rule SpellRule, unsafe ...*bool) (EntityID, bool) {
+	p := castPlanner{w: w, ci: ci}
+	return p.autoCastTarget(rule, unsafe...)
+}
+
+func (p *castPlanner) autoCastTarget(rule SpellRule, unsafe ...*bool) (EntityID, bool) {
+	w, ci := p.w, p.ci
 	caster := w.entities[ci]
 	if caster.Book.State != BookLegacy {
 		var ok bool
@@ -2960,10 +3061,16 @@ func (w *World) autoCastTarget(ci int, rule SpellRule, unsafe ...*bool) (EntityI
 		level = caster.Skill[rule.School]
 	}
 	power := spellPowerUnder(w.rules, rule, level, caster.Mind)
-	return w.autoBookTarget(ci, rule, power, nil, unsafe...)
+	return p.autoBookTarget(rule, power, nil, unsafe...)
 }
 
-func (w *World) autoBookTarget(ci int, rule SpellRule, power int32, offers *castOffers, unsafe ...*bool) (EntityID, bool) {
+func (w *World) autoBookTarget(ci int, rule SpellRule, power int32, offers *castOffers) (EntityID, bool) {
+	p := castPlanner{w: w, ci: ci}
+	return p.autoBookTarget(rule, power, offers)
+}
+
+func (p *castPlanner) autoBookTarget(rule SpellRule, power int32, offers *castOffers, unsafe ...*bool) (EntityID, bool) {
+	w, ci := p.w, p.ci
 	reach := spellRangeOf(w.rules, rule, power, rangeCast)
 	if spellArmOf(rule.arm()).summon {
 		found := w.summonsNow(ci, reach)
@@ -2972,7 +3079,22 @@ func (w *World) autoBookTarget(ci int, rule SpellRule, power int32, offers *cast
 		}
 		return w.entities[ci].ID, found
 	}
-	return w.chooseAutoTarget(ci, rule, reach, power, offers, unsafe...)
+	if offers != nil || !w.rules.PartyTactics() {
+		return p.chooseAutoTarget(rule, reach, power, AutoSpellRule{}, offers, unsafe...)
+	}
+	if TacticalSacrifice(rule) {
+		if p.cards == nil {
+			p = w.castView(ci, sightRings)
+		}
+		a, ok := p.sacrificeChoice(rule)
+		return a.target, ok
+	}
+	caster := w.entities[ci]
+	setting := caster.AutoSpells.rule(rule.ID)
+	if rule.runsArm(hidingArm) && !w.computerControlledUnit(caster) {
+		setting = caster.AutoSpellRule(rule)
+	}
+	return p.chooseAutoTarget(rule, reach, power, setting, nil, unsafe...)
 }
 
 // summonsNow reports when a mage casts his selected Summon, at himself: he
@@ -3049,10 +3171,21 @@ func goesAtFoes(rule SpellRule) bool {
 	return !spellArmOf(rule.arm()).controlSpirit && (rule.Damaging || !rule.Defensive && !rule.Restorative)
 }
 
-// CastsUnbidden reports a row the ordinary automatic choice can take: one aimed
-// at foes, bones or the hurt, an effect laid on a unit, or Summon, not Light or
-// Teleport (R2-ENGINE-2028, R2-ENGINE-2177); a flight has its own Teleport.
+func (w *World) CastsUnbidden(rule SpellRule) bool {
+	if w.rules.PartyTactics() {
+		return CastsUnbidden(rule)
+	}
+	return ordinaryAutoCast(rule)
+}
+
 func CastsUnbidden(rule SpellRule) bool {
+	if TacticalSacrifice(rule) {
+		return rule.Area && areaModeFor(rule) == areaModeRing && rule.Delivery <= 1
+	}
+	return spellArmOf(rule.arm()).teleport || ordinaryAutoCast(rule)
+}
+
+func ordinaryAutoCast(rule SpellRule) bool {
 	arm := spellArmOf(rule.arm())
 	return autoCastable(rule) && (goesAtFoes(rule) || rule.Restorative || arm.controlSpirit || !rule.Area)
 }
@@ -3065,34 +3198,58 @@ func attacksFoes(rule SpellRule) bool {
 }
 
 func (w *World) autoCastTargetWithin(ci int, rule SpellRule, reach int64, power int32, unsafe ...*bool) (EntityID, bool) {
-	return w.chooseAutoTarget(ci, rule, reach, power, nil, unsafe...)
+	p := castPlanner{w: w, ci: ci}
+	return p.chooseAutoTarget(rule, reach, power, AutoSpellRule{}, nil, unsafe...)
 }
 
-func (w *World) chooseAutoTarget(ci int, rule SpellRule, reach int64, power int32, offers *castOffers, unsafe ...*bool) (EntityID, bool) {
+func (p *castPlanner) chooseAutoTarget(rule SpellRule, reach int64, power int32, setting AutoSpellRule, offers *castOffers, unsafe ...*bool) (EntityID, bool) {
+	w, ci := p.w, p.ci
 	caster := w.entities[ci]
-	if rule.Restorative && !rule.Damaging && !w.computerControlledUnit(caster) {
+	if !setting.Enabled && rule.Restorative && !rule.Damaging && !w.computerControlledUnit(caster) {
 		return w.listedHealPatient(ci, rule, reach)
 	}
 	count := w.choiceCount()
 	if !w.walk.castBudget.visit(count) {
 		return 0, false
 	}
+	var minimum int64
+	if setting.Enabled && rule.Restorative {
+		base, _ := w.payloadPair(ci, rule, power)
+		minimum = minimumHeal(base)
+	}
 	row := w.spellRow().second(rule)
-	scoreArea := row.scoreRadius > 0 && (caster.AutoSpell == rule.ID || offers != nil) && isMage(caster) && !w.computerControlledUnit(caster)
+	scoreArea := row.scoreRadius > 0 && (caster.AutoSpell == rule.ID || offers != nil || w.autoSpellSetting(&caster, rule.ID).Enabled) && isMage(caster) && !w.computerControlledUnit(caster)
 	keepVictim := scoreArea && caster.HasAttackTarget && caster.AttackTargetKind == AttackTargetUnit
-	var sight autoChoiceSight
+	selfOnly := w.preserveHiding(ci) && !w.orderedSpellAttack(&caster, rule)
+	var magesOnly, inDanger bool
+	var threats escapeMap
+	if setting.Enabled && rule.runsArm(hidingArm) && !w.computerControlledUnit(caster) {
+		s := caster.Tactics.spell(rule.ID)
+		selfOnly = selfOnly || s.HidingTarget == hideSelf
+		magesOnly = s.HidingTarget == hideMages
+		inDanger = s.HidingDanger != 0
+		if p.cards == nil {
+			p = w.castView(ci, reach+12)
+		}
+		threats = p.escapeThreats(rule)
+	}
+	if setting.Enabled && !setting.Always && rule.EffectKind == EffectProtectionWater && p.cards == nil && (len(w.bookCasts) > 0 || len(w.deliveries) > 0) {
+		p = w.castView(ci, reach)
+	}
 	var best EntityID
+	var bestHealth, bestMax int32
 	var bestTier int
 	var bestDistance int64
-	var bestDeficit int64
+	var bestKey int64
 	found := false
 	for n := range count {
 		i := w.choiceAt(n)
-		if !autoCastTargetAdmitted(w.entities[i]) || !w.autoCastArmAdmits(rule.arm(), w.entities[i]) {
+		if selfOnly && i != ci || magesOnly && !isMage(w.entities[i]) || !autoCastTargetAdmitted(w.entities[i]) || !w.autoCastArmAdmits(rule.arm(), w.entities[i]) {
 			continue
 		}
-		// Legacy policy applies the spell's reach, health and primary-target rules.
-		if !w.withinCastReach(&caster, &w.entities[i], reach, reachChoice) {
+		near := w.withinCastReach(&caster, &w.entities[i], reach, reachChoice)
+		if !near && (p.position == nil || !setting.Enabled || caster.HasEscortTarget && caster.EscortTarget != w.entities[i].ID || !(rule.Restorative || inDanger || IsElementalProtection(rule) && !setting.Always) ||
+			!w.withinCastReach(&caster, &w.entities[i], reach+assistRadius, reachChoice)) {
 			continue
 		}
 		t := w.entities[i]
@@ -3102,15 +3259,21 @@ func (w *World) chooseAutoTarget(ci int, rule SpellRule, reach int64, power int3
 		distance := (cell{x: caster.X, y: caster.Y}).chebyshevTo(cell{x: t.X, y: t.Y})
 		var key int64
 		tier := 0
-		// Legacy policy selects bodies, friends or foes by the spell's arm.
 		if spellArmOf(rule.arm()).controlSpirit {
-			if t.Alive() || t.Decay != DecayBones {
+			if setting.Enabled {
+				if _, ok := w.corpseRaiseProfile().kind(t); !ok {
+					continue
+				}
+			} else if !bonesCorpse(t) {
 				continue
 			}
 			key = distance
 		} else if rule.Defensive && !rule.Restorative && !rule.Damaging {
 			// Buffs require improvement and own or allied actors; range decides self-casting.
 			if t.Owner != caster.Owner && !w.relations.Locked(caster.Owner, t.Owner) {
+				continue
+			}
+			if setting.Enabled && !setting.Always && IsElementalProtection(rule) && !p.elementalThreat(i, rule) {
 				continue
 			}
 			if !w.autoCastImproves(i, rule, power) {
@@ -3136,11 +3299,10 @@ func (w *World) chooseAutoTarget(ci int, rule SpellRule, reach int64, power int3
 				w.computerHealRefuses(caster, t) {
 				continue
 			}
-			// Owner priority for idle healing is own team, then declared allies,
-			// then neutrals. Inside a tier the decoded spell distance is the
-			// stable first key and entity id the final tie-break. Deficit is kept
-			// only after distance, so a nearer useful target is not skipped for a
-			// farther one whose bar happens to be shorter.
+			if setting.Enabled && (t.Owner != caster.Owner && !w.ownOrAllied(&caster, &t) ||
+				i != ci && !w.spellRow().playerHealsFliers && lawDomain(t.Domain) == 3 || !setting.needsHeal(&t, minimum)) {
+				continue
+			}
 			switch {
 			case t.Owner == caster.Owner:
 				tier = 0
@@ -3153,7 +3315,7 @@ func (w *World) chooseAutoTarget(ci int, rule SpellRule, reach int64, power int3
 			}
 			key = int64(t.HP) - int64(t.MaxHP)
 		}
-		if !(offers == nil && keepVictim && w.build.AppendAreaTarget) && !w.autoChoiceSees(ci, i, &sight) {
+		if !(offers == nil && keepVictim && w.build.AppendAreaTarget) && !w.autoChoiceSees(ci, i, &p.sight) {
 			continue
 		}
 		if offers != nil {
@@ -3166,23 +3328,51 @@ func (w *World) chooseAutoTarget(ci int, rule SpellRule, reach int64, power int3
 			}
 			continue
 		}
+		if setting.Enabled && w.autoSpellCovered(&caster, t.ID, rule) {
+			continue
+		}
+		var riskOrder int
+		if threats.hiding {
+			danger, worth := p.hidingBenefit(&threats, i, setting, inDanger)
+			if !worth {
+				continue
+			}
+			if inDanger {
+				key = danger.loss
+				if found {
+					riskOrder = compareDanger(key, t.HP, bestKey, bestHealth)
+				}
+			} else if i == ci && caster.Tactics.Mage.PreserveHiding != 0 {
+				tier = 2
+			}
+		}
+		if !near {
+			a := p.supportFor(rule, setting, i)
+			a.setPriority(&caster)
+			p.position.goals = append(p.position.goals, castGoal{rule: rule, power: power, reach: reach, ti: i, aid: a})
+			continue
+		}
 		better := !found
 		switch {
+		case riskOrder != 0:
+			better = riskOrder > 0
+		case rule.Restorative && setting.Enabled:
+			if found {
+				a, b := int64(t.HP)*int64(bestMax), int64(bestHealth)*int64(t.MaxHP)
+				better = a < b || a == b && (distance < bestDistance || distance == bestDistance && t.ID < best)
+			}
 		case rule.Restorative:
 			better = better || tier < bestTier || tier == bestTier && (distance < bestDistance ||
-				distance == bestDistance && (key < bestDeficit || key == bestDeficit && t.ID < best))
+				distance == bestDistance && (key < bestKey || key == bestKey && t.ID < best))
 		case rule.Defensive && !rule.Damaging:
-			// Tier, then distance, then id. There is no deficit term: a buff
-			// either improves the actor or is not a candidate at all, so the
-			// gate has already removed every target the restorative arm would
-			// have ranked by how far short it fell.
 			better = better || tier < bestTier || tier == bestTier && (distance < bestDistance ||
 				distance == bestDistance && t.ID < best)
 		default:
 			better = better || key < bestDistance || key == bestDistance && t.ID < best
 		}
 		if better {
-			best, bestTier, bestDistance, bestDeficit, found = t.ID, tier, distance, key, true
+			best, bestTier, bestDistance, bestKey, found = t.ID, tier, distance, key, true
+			bestHealth, bestMax = t.HP, t.MaxHP
 		}
 	}
 	if found && scoreArea && !w.positiveAreaScore(ci, best, row) {

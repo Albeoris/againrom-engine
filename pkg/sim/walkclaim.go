@@ -130,12 +130,8 @@ func (w *World) heldClaim(i int) bool {
 	return c.Arrived && e.Transit == 0 && c.Claim == packedCell(e.X, e.Y) && c.Target == target
 }
 
-// clearClaimArrival lowers actor i's arrival flag as its static search
-// begins (AI-658).
+// A new command or static search invalidates the previous arrival (AI-658).
 func (w *World) clearClaimArrival(i int) {
-	if !w.claimsWalk(i) {
-		return
-	}
 	id := w.entities[i].ID
 	if c := w.walkClaimOf(id); c.Arrived {
 		c.Arrived = false

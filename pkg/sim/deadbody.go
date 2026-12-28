@@ -123,6 +123,7 @@ func (b DeadBody) ChildrenAt(place uint32) (ItemChildren, bool) {
 // departedEntity is the actor without references into the World.
 func departedEntity(e Entity) Entity {
 	e.attackNotice = attackNotice{}
+	e.CastHistory = AutoCastHistory{}
 	e.AreaHitCount = 0
 	e.CellMoveWord = 0
 	if e.spentCorpse() {

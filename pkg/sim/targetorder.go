@@ -39,8 +39,33 @@ func (w *World) stopTargetOrder(i int) {
 	}
 }
 
-// releaseFromBody ends the attack of actor i on a body. A loaded strike goes
-// on and completes on it (AI-636, AI-642).
+func (w *World) protectHiddenOrders(i int) {
+	actor := &w.entities[i]
+	spell := w.hidingSpell()
+	for _, effect := range w.attached {
+		if effect.Spell != spell || effect.Target != actor.ID && (!effect.HasCaster || effect.Caster != actor.ID) {
+			continue
+		}
+		ti := indexOfEntity(w.entities, effect.Target)
+		if ti >= 0 && (ti == i || w.entities[ti].Tactics.Mage.PreserveHiding == 0) && w.preservesHidingFor(actor, &w.entities[ti]) {
+			w.endExposedAttack(ti)
+		}
+	}
+}
+
+func (w *World) endExposedAttack(i int) {
+	e := &w.entities[i]
+	if !e.HasAttackTarget && !e.HasPendingAttackTarget || e.PendingOrder.Kind != PendingNone || w.orderStateAt(i).approaching() {
+		return
+	}
+	if e.cycleLoaded() && (e.HasTarget || w.usingStructure(e.ID)) {
+		return
+	}
+	e.clearPendingAttack()
+	w.releaseFromBody(i)
+}
+
+// A loaded strike completes on the old target (AI-636, AI-642).
 func (w *World) releaseFromBody(i int) {
 	if e := &w.entities[i]; e.cycleLoaded() {
 		w.releaseAttack(i)

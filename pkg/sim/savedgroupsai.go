@@ -225,6 +225,10 @@ func (w *World) savedGuard(i int, o *SavedActorOrder) {
 // move and Patrol's issue-move do not run this group-level latch protocol.
 func (w *World) savedGroupMove(id uint32, i int, o *SavedActorOrder) {
 	e := w.entities[i]
+	// A move queued behind a jump can only arrive from the landing cell.
+	if w.escapeOrderWaiting(i) {
+		return
+	}
 	// An order that was never sent anywhere holds the constructor's zero
 	// destination (SAV-1220); the member acquires where it stands rather than
 	// walking to cell (0, 0).
@@ -377,7 +381,7 @@ func (w *World) savedDecision(g *SavedGroup, order uint8, obs *castObs) {
 				o.State = uint32(actorStateGuard)
 			}
 		}
-		if order == orderMove || order == orderSwarm2 && len(cands) == 0 {
+		if order == orderMove || order == orderSwarm2 && (len(cands) == 0 || w.preserveHiding(i)) {
 			w.savedGroupMove(id, i, o)
 			return
 		}

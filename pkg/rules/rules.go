@@ -67,6 +67,9 @@ var rom1SkillXP = [101]int32{
 // Params are the parameters a mod can set. Their zero values are not valid
 // settings; Defaults returns the engine's.
 type Params struct {
+	ClearPath    int32
+	WeaponSets   int32
+	PartyTactics int32
 	// SkillCap is the highest skill level, within [MinSkillCap, MaxSkillCap].
 	SkillCap int32
 	Abandon  int32
@@ -77,13 +80,16 @@ func Defaults() Params { return Params{SkillCap: ROM1SkillCap, Abandon: 1} }
 
 // Rules is the immutable value built from Params.
 type Rules struct {
-	live       []LiveField
-	liveDigest string
-	events     [eventCount]Decision
-	skillCap   int32
-	abandonOff bool
-	skillXP    []int32 // S(0)..S(skillCap); nil in the zero value
-	spell      *spellTables
+	clearPath    bool
+	weaponSets   bool
+	partyTactics bool
+	live         []LiveField
+	liveDigest   string
+	events       [eventCount]Decision
+	skillCap     int32
+	abandonOff   bool
+	skillXP      []int32 // S(0)..S(skillCap); nil in the zero value
+	spell        *spellTables
 	// schoolPools leaves skill slot 0 out of the pools' experience.
 	schoolPools bool
 	// classStatCaps caps each statistic at its class-and-sex base.
@@ -114,11 +120,20 @@ func New(p Params) (Rules, error) {
 	if p.Abandon < 0 || p.Abandon > 1 {
 		return Rules{}, fmt.Errorf("abandon %d is outside the declared range 0..1", p.Abandon)
 	}
+	if p.PartyTactics < 0 || p.PartyTactics > 1 {
+		return Rules{}, fmt.Errorf("party_tactics %d is outside the declared range 0..1", p.PartyTactics)
+	}
+	if p.WeaponSets < 0 || p.WeaponSets > 1 {
+		return Rules{}, fmt.Errorf("weapon_sets %d is outside the declared range 0..1", p.WeaponSets)
+	}
+	if p.ClearPath < 0 || p.ClearPath > 1 {
+		return Rules{}, fmt.Errorf("clear_path %d is outside the declared range 0..1", p.ClearPath)
+	}
 	table := make([]int32, p.SkillCap+1)
 	for n := range table {
 		table[n] = skillXPAt(int32(n))
 	}
-	return Rules{skillCap: p.SkillCap, skillXP: table, abandonOff: p.Abandon == 0}, nil
+	return Rules{partyTactics: p.PartyTactics == 1, weaponSets: p.WeaponSets == 1, clearPath: p.ClearPath == 1, skillCap: p.SkillCap, skillXP: table, abandonOff: p.Abandon == 0}, nil
 }
 
 // skillXPAt is the curve at one level: the original table where it has one,
@@ -145,6 +160,15 @@ func skillXPAt(level int32) int32 {
 // Params returns the parameters the rules were built from.
 func (r Rules) Params() Params {
 	p := Defaults()
+	if r.PartyTactics() {
+		p.PartyTactics = 1
+	}
+	if r.weaponSets {
+		p.WeaponSets = 1
+	}
+	if r.ClearPath() {
+		p.ClearPath = 1
+	}
 	p.SkillCap = r.SkillCap()
 	if !r.Abandon() {
 		p.Abandon = 0
@@ -337,7 +361,7 @@ func MainSkill(levels [6]int32) int32 {
 
 // IsDefault reports whether the rules use the engine's defaults.
 func (r Rules) IsDefault() bool {
-	return r.SkillCap() == ROM1SkillCap && r.spell == nil && r.Abandon() && r.sameEvents(Rules{})
+	return r.Params() == Defaults() && r.spell == nil && r.sameEvents(Rules{})
 }
 
 func (r Rules) sameEvents(o Rules) bool {
@@ -383,3 +407,26 @@ func FemaleHeroTypeID(typeID int32) bool { return typeID == 0x22 || typeID == 0x
 
 // ClassStatCaps reports whether statistics are capped by class and sex.
 func (r Rules) ClassStatCaps() bool { return r.classStatCaps }
+
+func (r Rules) PartyTactics() bool { return r.partyTactics }
+
+func (r Rules) WithPartyTactics() Rules {
+	r.partyTactics = true
+	return r
+}
+
+func (r Rules) WeaponSets() bool {
+	return r.weaponSets && !r.Listens(Weapon)
+}
+
+func (r Rules) WithWeaponSets() Rules {
+	r.weaponSets = true
+	return r
+}
+
+func (r Rules) ClearPath() bool { return r.clearPath }
+
+func (r Rules) WithClearPath() Rules {
+	r.clearPath = true
+	return r
+}

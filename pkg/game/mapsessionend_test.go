@@ -84,9 +84,13 @@ func sessionGain(t *testing.T, f *FrontEnd) [data.SkillSlots]int32 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for tick := 0; tick < 3000 && secondMissionActor(t, w).SkillXP == hero.SkillXP; tick++ {
+	kills := w.PlayerTally(sessionSeat).Monsters
+	for tick := 0; tick < 3000 && w.PlayerTally(sessionSeat).Monsters == kills; tick++ {
 		mw.strike(uint32(hero.ID), uint32(victim))
 		mw.tick()
+	}
+	if got := w.PlayerTally(sessionSeat).Monsters; got != kills+1 {
+		t.Fatalf("monster kills %d, want %d", got, kills+1)
 	}
 	xp := secondMissionActor(t, w).SkillXP
 	if xp == hero.SkillXP {

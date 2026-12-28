@@ -69,7 +69,11 @@ func (w *World) appendFormWrappers(b []byte) []byte {
 
 func init() {
 	formWrappers = []formWrapper{
+		{rotationFormVersion, "ACR1", trailerSpan32, baseOlder, rotationRows.unmarshalRows, rotationRows.appendRows},
 		{weaponPracticeFormVersion, "WXP1", trailerSpan32, baseOlder, weaponPracticeRows.unmarshalRows, weaponPracticeRows.appendRows},
+		{bodyStrikeFormVersion, "BCS1", trailerSpan32, baseOlder, bodyStrikeRows.unmarshalRows, bodyStrikeRows.appendRows},
+		{autoTacticsFormVersion, "ACT1", trailerSpan32, baseOlder, autoTacticsRows.unmarshalRows, autoTacticsRows.appendRows},
+		{autoSpellsFormVersion, "ASP1", trailerSpan32, baseOlder, autoSpellsRows.unmarshalRows, autoSpellsRows.appendRows},
 		{handSetFormVersion, "HND1", trailerSpan32, baseOlder, (*World).unmarshalHandSets, (*World).appendHandSets},
 		{positionFormVersion, "POS1", trailerSpan32, baseOlder, (*World).unmarshalPositions, (*World).appendPositions},
 		{liveFormVersion, "LIV1", trailerSpan32, baseOlder, liveRows.unmarshalRows, liveRows.appendRows},
@@ -359,4 +363,40 @@ func endWrapper(b []byte, s wrapperStart, version byte) []byte {
 		b = binary.LittleEndian.AppendUint16(b, uint16(n))
 	}
 	return append(b, fw.tag...)
+}
+
+// Older party continuations share version numbers with later engine forms.
+// Rewrite only a descending chain whose tags also match, before validating it.
+func currentPartyForm(data []byte) []byte {
+	if len(data) == 0 {
+		return data
+	}
+	var oldFirst byte
+	switch {
+	case data[0] >= 173 && data[0] <= 177:
+		oldFirst = 173
+	case data[0] >= 180 && data[0] <= 184:
+		oldFirst = 180
+	default:
+		return data
+	}
+	offset := autoSpellsFormVersion - oldFirst
+	at, end := 0, len(data)
+	version := data[at]
+	for version >= oldFirst {
+		fw, ok := formWrapperOf(version + offset)
+		if !ok {
+			break
+		}
+		env, ok := fw.envelope(data[:end])
+		if !ok || env.baseVersion >= version {
+			break
+		}
+		if at == 0 {
+			data = bytes.Clone(data)
+		}
+		data[at] = version + offset
+		at, end, version = end-5, env.start, env.baseVersion
+	}
+	return data
 }

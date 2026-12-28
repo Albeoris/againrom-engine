@@ -41,6 +41,17 @@ func looseItemMark(item ItemInstance) uint32 {
 	return itemMark(item)
 }
 
+// EquipmentMark identifies a selection across town and mission containers.
+// The new object can have a different price and runtime identity.
+func (item ItemInstance) EquipmentMark() uint32 {
+	if item.Empty() {
+		return 0
+	}
+	item.Price = 0
+	item.Kind = 0
+	return looseItemMark(item)
+}
+
 type packPlaces map[uint32][]int
 
 func (c Command) matchesWorn(worn [EquipSlots]ItemInstance, slot int, extra ...Position) bool {

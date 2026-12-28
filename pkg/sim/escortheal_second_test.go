@@ -13,12 +13,12 @@ func secondHealWorld(t *testing.T, second bool) (*World, uint32) {
 	caster.Owner, caster.Group, caster.ScanRange = 2, 7, 10
 	enemy := laFighter(3, 3, 9, 23, 20)
 	healID := uint32(6)
-	spells := []SpellRule{hlHeal()}
+	spells := []SpellRule{hlHeal(), hidingRule(second)}
 	if second {
 		poison := SpellRule{ID: 6, ManaCost: 10, School: 5, MaxRange: 6, DamageMin: 10, DamageMax: 20, TargetsUnit: true, Damaging: true}
 		heal := hlHeal()
 		heal.ID, healID = 24, 24
-		spells = []SpellRule{poison, heal}
+		spells = []SpellRule{poison, hidingRule(second), heal}
 		AssignSecondGameArms(spells)
 	}
 	w, err := NewStockedSpelledWorld(7, engBounds, ModeCanonical, Terrain{},

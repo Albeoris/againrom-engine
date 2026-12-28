@@ -194,6 +194,34 @@ func TestWhatAMageLearnsCrossesTheMissionBoundary(t *testing.T) {
 	}
 }
 
+func TestAutoSpellsCrossTheMissionBoundaryWithoutThreat(t *testing.T) {
+	m := carryMap(t)
+	party := heroWith(nil)
+	party[0].Mage = true
+	party[0].KnownSpells = 1<<1 | 1<<6
+	w, start := mustStart(t, m, party)
+	var want sim.AutoSpellSettings
+	want[0] = sim.AutoSpellRule{Enabled: true, Priority: 2, Percent: true, Reserve: 30}
+	want[5] = sim.AutoSpellRule{Enabled: true, Priority: 1, EmergencyHP: 50}
+	tactics := sim.AutoTactics{Mage: sim.MageTactics{Style: sim.StyleTraining, Risk: 15, BalancedLoss: 1, TrainingLoss: 46}}
+	tactics.Spells[0].Target = sim.TargetThreatSelf + 1
+	done := endedWith(t, m, w, start.IDs[0], func(e *sim.Entity) {
+		e.AutoSpell, e.AutoSpells = want.Primary(), want
+		e.SpellThreat[1] = sim.SpellThreatTicks
+		e.Tactics = tactics
+		e.CastHistory = sim.AutoCastHistory{Serial: 1, LastSpell: 1, LastTarget: 3, Reason: sim.CastDamage}
+	}, nil, [sim.EquipSlots]uint16{})
+	next := mapload.CarryParty(party, done, start.IDs)
+	placed := mapload.CarryPlaced(party[0], done, start.IDs[0])
+	if next[0].AutoSpells != want || placed.AutoSpells != want || placed.AutoSpell != want.Primary() || next[0].Tactics != tactics || placed.Tactics != tactics {
+		t.Fatal("town lost automatic spells")
+	}
+	w, start = mustStart(t, m, next)
+	if got := entityOf(t, w, start.IDs[0]); got.AutoSpell != want.Primary() || got.AutoSpells != want || got.SpellThreat != ([4]uint8{}) || got.Tactics != tactics || got.CastHistory != (sim.AutoCastHistory{}) {
+		t.Fatalf("next mission holds spell %d, settings %+v, threat %v", got.AutoSpell, got.AutoSpells, got.SpellThreat)
+	}
+}
+
 // A member who ended a mission wearing NOTHING arrives wearing nothing, and is
 // not handed his class row's starting weapon a second time.
 //
@@ -330,6 +358,21 @@ func TestCarryPartyLeavesTheFinishedMissionsPartyAlone(t *testing.T) {
 	}
 	if next[0].Hero.Skill != carryLevel {
 		t.Errorf("the carried party's levels %v, want %v", next[0].Hero.Skill, carryLevel)
+	}
+}
+
+func TestWeaponPracticeCrossesTheMissionBoundary(t *testing.T) {
+	m := carryMap(t)
+	started := heroWith(nil)
+	w, st := mustStart(t, m, started)
+	want := sim.WeaponPractice{0, 19, 10, 4, 2}
+	done := endedWith(t, m, w, st.IDs[0], func(e *sim.Entity) {
+		e.WeaponPractice = want
+	}, nil, [sim.EquipSlots]uint16{})
+	next := mapload.CarryParty(started, done, st.IDs)
+	reopened, placed := mustStart(t, m, next)
+	if e, ok := reopened.Entity(placed.IDs[0]); !ok || e.WeaponPractice != want || started[0].WeaponPractice != (sim.WeaponPractice{}) {
+		t.Fatalf("start %v, next %v, want %v", started[0].WeaponPractice, e.WeaponPractice, want)
 	}
 }
 

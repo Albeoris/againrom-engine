@@ -611,6 +611,9 @@ func enterMission(r missionRequest, ports missionPorts) (preparedMap, error) {
 	}
 	ports.dressWorld(mw)
 	mw.openAs(r.fill.localRosterSlot())
+	if r.fresh() {
+		mw.restorePartyWeapons()
+	}
 	mw.mission.hero = r.hero
 	if ends := ports.ends; ends != nil {
 		mw.mission.ends = func(w *sim.World) bool { return ends(r.n, w) }
@@ -724,8 +727,14 @@ func (p missionPorts) bindSeams(mw *mapWorld, v *ui.Viewer) ui.MapTick {
 	v.SetQuestCardMode(mw.mission.session())
 	v.SetNetworkMessages(mw.mission.session())
 	v.SetMessageRestart(p.gameFiles().messageRestart)
-	v.SetAutocastSink(mw.setAutocast)
+	v.SetAutocastSink(mw.configureAutocast)
+	if mw.world.Rules().PartyTactics() {
+		v.SetTacticSink(mw.configureTactic)
+	}
 	v.SetWeaponSwapSink(mw.swapWeapons)
+	if mw.world.Rules().WeaponSets() {
+		v.SetWeaponPanel(mw.weaponPanel, mw.chooseWeapon)
+	}
 	v.SetHeroReturnSink(mw.returnHero)
 	v.SetModSnapshot(mw.modSnapshot)
 	v.SetQuickSpells(&p.session.quickSpells)

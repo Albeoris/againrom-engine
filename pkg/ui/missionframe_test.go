@@ -23,7 +23,7 @@ func TestMissionLayersNameWhatTheCPUFrameSkips(t *testing.T) {
 		"quest card", "mission tip", "pack bar", "spellbook", "chat entry", "cursor mode",
 		// MENU-237, R2-ENGINE-4175: minimap, command panel, character panel;
 		// the filler under the card.
-		"minimap", "command panel", "panel", "column filler", "mission card", "structure readout", "worn",
+		"minimap", "command panel", "panel", "column filler", "mission card", "structure readout", "worn", "weapon sets",
 		// MENU-242, R2-ENGINE-4180: boxes over the frame with the darkening under them.
 		"gold", "popup backdrop", "tooltip",
 		"map to window", "canvas to window", "text overlay", "game menu",

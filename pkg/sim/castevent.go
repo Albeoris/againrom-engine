@@ -138,6 +138,7 @@ type castObs struct {
 	castStarts     []CastStart
 	areaWaits      []EntityID
 	scriptCasts    []ScriptCastEvent
+	spellThreats   []SpellImpact
 	paints         []AreaPaint
 	damages        []DamageEvent
 	texts          []TextEvent

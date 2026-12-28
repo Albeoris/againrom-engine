@@ -169,14 +169,18 @@ func TestASpellAtAUnitInTheShopDoesNothingAndTheCasterTakesAnother(t *testing.T)
 	}
 }
 
-// hidden builds an attacker holding Invisibility beside or far from its victim.
-func hiddenAttacker(t *testing.T, second bool, victimY int32) *World {
-	t.Helper()
+func hidingRule(second bool) SpellRule {
 	hide := SpellRule{ID: 15, Arm: InvisibilitySpellArm(), TargetsUnit: true, Defensive: true, Delivery: 1}
 	if second {
 		hide.ID = 12
 		hide = secondRow(hide)
 	}
+	return hide
+}
+
+func hiddenAttacker(t *testing.T, second bool, victimY int32) *World {
+	t.Helper()
+	hide := hidingRule(second)
 	a, v := cbEnt(1, 6, 4), cbEnt(2, 6, victimY)
 	a.Owner, v.Owner = SelfSlot, 3
 	a.Facing, a.Reach, a.Speed = 128, 1, 12
@@ -200,6 +204,135 @@ func hidingLeft(w *World) (uint16, bool) {
 		}
 	}
 	return 0, false
+}
+
+func staffDuel(t *testing.T, second bool, enemyX int32) (*World, SpellRule) {
+	t.Helper()
+	hide := hidingRule(second)
+	mage := effectMage(1, 5, 9, 1<<1)
+	mage.Humanoid, mage.Speed, mage.AttackCharge, mage.AttackRelax = true, 21, 4, 3
+	mage.Reach, mage.WeaponSpell, mage.WeaponSpellLevel = 5, 1, 30
+	foe := engFighter(2, 2, enemyX, 10)
+	ally := engFighter(3, SelfSlot, 5, 12)
+	w := spellPowerGameWorld(t, second, 1, []SpellRule{hlArrow(), hide}, acEnemies(t), nil, mage, foe, ally)
+	w.SetRules(w.Rules().WithPartyTactics())
+	w.SeatHuman(SelfSlot)
+	w.SeatHuman(2)
+	wakeGroups(w)
+	return w, hide
+}
+
+func TestPreserveHidingKeepsTheMarchAndWaitsForANamedTarget(t *testing.T) {
+	eachGame(t, func(t *testing.T, second bool) {
+		for _, tc := range []struct {
+			name  string
+			order Command
+			walk  bool
+		}{
+			{"stand", GroupStance(1, OrderStandGround, 1), false},
+			{"guard", GroupStance(1, OrderGuard, 1), false},
+			{"defend", GroupDefend(1, 3, 1), false},
+			{"attack move", GroupSwarmTo(1, CellPoint{12, 9}, 1), true},
+			{"move", MoveTo(1, CellPoint{12, 9}), true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				w, hide := staffDuel(t, second, 8)
+				e := &w.entities[0]
+				e.Tactics.Mage.PreserveHiding = 1
+				if !w.attachEffect(1, 3, hide, EffectInvisible, 1, 300, EffectDuration) {
+					t.Fatal("no invisibility")
+				}
+				cmds := []Command{tc.order}
+				for step := 1; step <= 120; step++ {
+					Step(w, cmds)
+					cmds = nil
+					if !w.invisible(0) || e.HasAttackTarget || e.HasPendingAttackTarget {
+						t.Fatalf("acquired %d while hiding at step %d", e.AttackTarget, step)
+					}
+				}
+				if tc.walk && (e.X != 12 || e.Y != 9) {
+					t.Fatalf("stopped the march at %d,%d", e.X, e.Y)
+				}
+				Step(w, []Command{Attack(1, 2)})
+				for range 64 {
+					Step(w, nil)
+					if !w.invisible(0) && w.entities[1].HP < w.entities[1].MaxHP {
+						return
+					}
+				}
+				t.Fatal("the ordered attack did not expose the mage and hit the target")
+			})
+		}
+	})
+}
+
+func TestPreserveHidingEndsAnEarlierPursuit(t *testing.T) {
+	eachGame(t, func(t *testing.T, second bool) {
+		for _, edit := range []bool{false, true} {
+			w, hide := staffDuel(t, second, 18)
+			e := &w.entities[0]
+			protect := []Command{ConfigureTactic(1, 0, 14, 1)}
+			if !edit {
+				w.applyCommands(protect, nil)
+			}
+			Step(w, []Command{Attack(1, 2)})
+			for step := 0; step < 24 && e.Transit == 0; step++ {
+				Step(w, nil)
+			}
+			if !e.HasAttackTarget || e.Transit == 0 {
+				t.Fatal("the mage did not pursue the earlier order")
+			}
+			if !w.attachEffect(1, 3, hide, EffectInvisible, 1, 300, EffectDuration) {
+				t.Fatal("no invisibility")
+			}
+			if edit {
+				if !e.HasAttackTarget {
+					t.Fatal("the default setting interrupted the attack")
+				}
+				w.applyCommands(protect, nil)
+			}
+			for range 100 {
+				Step(w, nil)
+				if !w.invisible(0) || e.HasAttackTarget || e.HasTarget {
+					t.Fatalf("pursuit resumed at %d,%d, edit while hidden %t", e.X, e.Y, edit)
+				}
+			}
+		}
+	})
+}
+
+func TestPreserveHidingLetsOneLoadedStrikeFinish(t *testing.T) {
+	eachGame(t, func(t *testing.T, second bool) {
+		for _, move := range []bool{false, true} {
+			w, hide := staffDuel(t, second, 8)
+			e := &w.entities[0]
+			e.Tactics.Mage.PreserveHiding = 1
+			Step(w, []Command{Attack(1, 2)})
+			for step := 0; step < 32 && !e.strikeAhead(); step++ {
+				Step(w, nil)
+			}
+			if !e.strikeAhead() {
+				t.Fatal("the ordered staff strike never started")
+			}
+			if move {
+				w.applyCommands([]Command{MoveTo(1, CellPoint{2, 9})}, nil)
+			}
+			if !w.attachEffect(1, 3, hide, EffectInvisible, 1, 300, EffectDuration) {
+				t.Fatal("no invisibility")
+			}
+			hits := 0
+			for range 100 {
+				for _, ev := range StepObserved(w, nil) {
+					if ev.Caster == 1 && ev.Target == 2 && ev.Weapon {
+						hits++
+					}
+				}
+			}
+			if hits != 1 || !w.invisible(0) || e.HasAttackTarget || move && (e.X != 2 || e.Y != 9) {
+				t.Fatalf("staff casts %d, target %d, hidden %t, queued move %t, at %d,%d", hits, e.AttackTarget, w.invisible(0), move, e.X, e.Y)
+			}
+		}
+	})
 }
 
 // The swing start leaves the attacker's Invisibility a remainder of one, the

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 
 	"againrom/pkg/intmath"
 	"againrom/pkg/rules"
@@ -104,6 +105,7 @@ func (e *Entity) clearActiveAttack() {
 	if e.HasAttackTarget {
 		e.clearTurn()
 	}
+	e.BodyTarget, e.HasBodyTarget = 0, false
 	e.AttackTarget, e.HasAttackTarget = 0, false
 	e.AttackTargetKind = AttackTargetUnit
 	e.AcquirePursuit = false
@@ -274,6 +276,8 @@ func (w *World) humanoidPenalty(i int) int64 {
 // one function so the two cannot come to differ on it.
 func attackFault(e Entity) error {
 	switch {
+	case !e.validBodyStrike():
+		return fmt.Errorf("invalid body strike")
 	case e.AcquirePursuit && (!e.HasAttackTarget || e.AttackTargetKind != AttackTargetUnit):
 		return fmt.Errorf("acquisition pursuit requires a unit victim")
 	case e.PursuitIdle && (!e.HasAttackTarget || e.AttackTargetKind != AttackTargetUnit || e.AcquirePursuit):
@@ -531,37 +535,29 @@ func (w *World) stopWalkOrder(i int, latch bool) {
 	o.stoodDown = true
 }
 
-// closedOn reports whether attacker i has walked close enough to victim ti
-// to stop and act: approach's own stop test and no other caller's.
-//
-// An armed attack spell is closed on the same reach test its release's
-// target choice uses, withinCastReach at reachChoice, against attackRange:
-// the mage walks until the target is within the spell's cast reach, not
-// until the nearest body cell is at the edge distance. A carried
-// weapon spell and a striker are closed on at withinAttackRange, the
-// distance the attack is admitted at, seen or not (R2-ENGINE-1136,
-// R2-ENGINE-1139). The mage also asks the sight his choice asks: he walks on
-// to a victim he picked himself until his side sees it (DIV-7279).
+// A mage stops where the book can act on its visible victim (DIV-7279).
+// A weapon uses the body edge regardless of sight (R2-ENGINE-1136,
+// R2-ENGINE-1139, R2-ENGINE-1106, R2-ENGINE-397). Its spell release
+// does not recheck reach (R2-ENGINE-543).
 func (w *World) closedOn(i, ti int) bool {
 	a, t := w.entities[i], w.entities[ti]
-	if _, ok := w.attackSpell(a); ok {
+	if rule, ok := w.attackSpell(a); ok {
 		var sight autoChoiceSight
-		return w.withinCastReach(&a, &t, w.attackRange(i), reachChoice) && w.autoChoiceSees(i, ti, &sight)
+		if !w.withinCastReach(&a, &t, w.castReachOf(a, rule), reachChoice) || !w.autoChoiceSees(i, ti, &sight) {
+			return false
+		}
+		if w.usesTactics(&a) && a.HasAttackTarget && a.AttackTarget == t.ID && !a.swingBegun() && !w.orderStateAt(i).booked() {
+			_, choices := w.tacticalChoices(i, slices.Collect(w.armedBook(&a)), ti)
+			return len(choices) > 0 || w.edgeInReach(a, t)
+		}
+		return true
 	}
-	return w.withinAttackRange(i, ti)
+	return w.edgeInReach(a, t)
 }
 
 // restsOnCell reports whether a saved order's actor may park on its cell.
 func (w *World) restsOnCell(e Entity) bool {
 	return !w.game.orders.parksAtRest || e.Transit == 0 && !w.motionActive(e.ID)
-}
-
-// withinAttackRange is the attack admission of a blow and of a spell weapon:
-// the edge distance of the two bodies at their current positions is at most
-// the attack range (R2-ENGINE-1106, R2-ENGINE-397). A spell weapon's cast
-// begins at the strike's phase 5 (R2-ENGINE-543); its release asks no distance.
-func (w *World) withinAttackRange(i, ti int) bool {
-	return int64(w.targetEdgeDistance(w.entities[i], w.entities[ti])) <= w.attackRange(i)
 }
 
 // walkTo gives entity i a destination and takes it out of its layer's plane if
@@ -622,8 +618,12 @@ func (w *World) advanceAttack(i int, obs *castObs) {
 			flight = rangedExtraDistance(structureStrikeDistance(*e, s))
 		}
 	} else {
-		ti = indexOfEntity(w.entities, e.AttackTarget)
-		if w.weaponTurn != nil && ti >= 0 && e.atLoadTurn() && !e.HasPendingAttackTarget {
+		target := e.AttackTarget
+		if e.HasBodyTarget {
+			target = e.BodyTarget
+		}
+		ti = indexOfEntity(w.entities, target)
+		if !e.HasBodyTarget && w.weaponTurn != nil && ti >= 0 && e.atLoadTurn() && !e.HasPendingAttackTarget {
 			standing := !e.HasTarget && e.Transit == 0 && !e.Turning() && !w.motionActive(e.ID)
 			if e.PursuitIdle || standing && w.closedOn(i, ti) || w.targetVetoed(i, ti) {
 				if w.weaponForAttack(i, ti, true) {
@@ -642,6 +642,11 @@ func (w *World) advanceAttack(i int, obs *castObs) {
 		// The swing start leaves at an ownerless victim before it adds the
 		// distance term (MAGIC-842, R2-ENGINE-2919).
 		flight = 0
+	}
+	if e.HasBodyTarget && (!valid || !w.rules.ClearPath() || !w.computerControlledUnit(*e) || !w.canClearBody(i, ti)) {
+		e.BodyTarget, e.HasBodyTarget = 0, false
+		e.AttackPhase, e.AttackCountdown = AttackReady, 0
+		return
 	}
 	if !valid {
 		e.clearActiveAttack()
@@ -737,7 +742,11 @@ func (w *World) advanceAttack(i int, obs *castObs) {
 			// R2-ENGINE-3769).
 			w.endHidingNextUpdate(e.ID)
 		}
-		w.noteStruck(e.ID, StruckVictim{Target: e.AttackTarget, Kind: e.AttackTargetKind})
+		victim := e.AttackTarget
+		if e.HasBodyTarget {
+			victim = e.BodyTarget
+		}
+		w.noteStruck(e.ID, StruckVictim{Target: victim, Kind: e.AttackTargetKind})
 		if weaponSpellEligible {
 			e.AttackPhase = AttackCasting
 			w.holdSpell(e.ID, 0)
@@ -776,6 +785,10 @@ func (w *World) advanceAttack(i int, obs *castObs) {
 	rule, casting := w.weaponSpell(*e)
 	attackerID := w.entities[i].ID
 	switch {
+	case e.HasBodyTarget:
+		if !casting {
+			w.resolveBlow(i, ti, obs)
+		}
 	case casting && structure:
 		w.releaseStructureSpell(i, rule, obs)
 	case casting && laidAtInstall(rule) && e.HeldCastSpell != rule.ID:
@@ -834,68 +847,40 @@ func (w *World) countStrikePass(id EntityID) {
 	}
 }
 
-// resolveBlow is the ONE routine that resolves a hit, and it has one call site.
-//
-// In order, and the order is the contract:
-//
-//  1. the blow is REFUSED BEFORE ANYTHING IS DRAWN when the victim is out of
-//     reach or has no health system. Both are tests on state the caller already
-//     holds, so putting them here costs nothing and keeps the draw count a
-//     function of the two units' cells and health;
-//  2. the damage is base + U[0, spread], or under Bless or Curse its top or
-//     base (blowValue);
-//  3. the roll is U[-100, 100], and the physical pair LANDS when the attacker
-//     always hits, when to-hit plus the roll beats the victim's defence, or when
-//     the roll alone is at or above the auto-hit band. There is no band at the
-//     other end: the arm that would be one assigns zero to a value already zero;
-//  4. a miss contributes no primary damage. The second physical component
-//     proceeds independently; the third retains its hit-or-empty-primary gate;
-//  5. an ordinary landed blow is reduced by the victim's ABSORPTION, flat;
-//     an always-hit blow skips that reduction, and either arm floors the
-//     physical component at zero;
-//  6. XPSlot 1..5 selects the victim's Blade..Shooting resistance byte. The
-//     component is multiplied by (100-resistance)/100 with the published
-//     +0.75 truncation; slot 0 reads the byte at +0xce itself, byte 16 of the
-//     defence block, and zero there takes nothing off. A negative
-//     result remains in the total (HERO-CLAMP-030);
-//  7. a present second physical pair draws and is reduced by signed Water
-//     protection, then clamped at zero. One secondary triple admitted by step 4 draws its
-//     spread, selects one Fire-through-Astral protection and adds the reduced
-//     component only on a hit by to-hit plus the roll or an empty pair
-//     (R2-ENGINE-1148);
-//  8. and what is left, if it is positive, comes off the victim's health,
-//     pays the attacker experience — payExperience's own
-//     five refusals, not this routine's, gate whether that payment is
-//     anything but a no-op — and fires the fighter's own weapon-spell rider
-//     (R3-B3, MAGIC-ITEM-007).
-//
-// THE DRAWS ARE ONE ORDER IN BOTH GAMES: Bless, Curse, the spread, the roll,
-// the second pair, the triple (HERO-205, R2-ENGINE-1149). No part whose spread
-// is zero draws (MAGIC-284, R2-ENGINE-1152), and a triple draws only when it is
-// added. The roll is drawn on every blow, a miss included; a miss never skips a
-// present second pair's draw.
-//
-// EVERY SUM AND COMPARISON IS IN int64. The seven numbers are carried whole, so
-// to-hit plus a roll, base plus a spread and damage less absorption are each a
-// sum int32 cannot hold at the ends of the range — and a to-hit near the top
-// that wrapped negative would turn a certain hit into a certain miss.
-//
-// THE ITEM-EFFECT SECONDARY COMPONENT USES THE ORIGINAL THIRD-COMPONENT GATE
-// in both games (MAGIC-455, R2-ENGINE-1148): to-hit plus the roll above the
-// defence admits it, and an EMPTY physical base/spread pair admits it even
-// when that pair's roll missed. The auto-hit flag and a roll of 90 or more
-// land only the physical part. A nonempty pair that misses suppresses the
-// main and third components, not the second. The
-// third uses its base/spread pair and one Fire-through-Astral selector; a later kind 44..48
-// effect has already replaced the whole triple during recompute. Ranged weapon
-// types 11/12 now enter that same canonical triple and their General accuracy
-// is folded before the entity reaches this resolver. What remains absent is
-// the flight time a blow at a distance takes before it lands.
-//
-// obs IS THREADED THROUGH FOR THE RIDER ALONE (R3-B3): resolveBlow itself
-// records nothing, on ScriptTrace's own "observation only" rule
-// (castevent.go) — it hands obs to weaponRiderApply below unchanged, exactly
-// as advanceAttack already hands it to releaseWeaponSpell.
+func averagePrimaryBlow(a, t *Entity) int64 {
+	return primaryBlow(a, t, int64(a.DamageBase)+(int64(a.DamageSpread)+1)/2)
+}
+
+func primaryBlow(a, t *Entity, dmg int64) int64 {
+	if !a.AlwaysHits && dmg > 0 {
+		dmg -= int64(t.Absorption)
+	}
+	if dmg < 0 {
+		dmg = 0
+	}
+	if dmg > 0 {
+		if a.XPSlot == 0 {
+			value := uint8(0)
+			if t.ActorLoad.Source.Class != 0 {
+				value = t.ActorLoad.Source.Defence[16]
+			} else if t.NativeBasis.DefenceByteKnown(16) {
+				value = t.NativeBasis.Defence[16]
+			}
+			dmg = resistPhysicalDamage(dmg, value)
+		} else if slot := int(a.XPSlot) - 1; slot >= 0 && slot < len(t.Resistance) {
+			dmg = resistPhysicalDamage(dmg, t.Resistance[slot])
+		}
+	}
+	return dmg
+}
+
+func protectedBlow(damage int64, protection int32) int64 {
+	return max(int64(0), (damage*(100-int64(protection))+75)/100)
+}
+
+// The draws are Bless, Curse, spread, hit roll, second pair and triple
+// (HERO-205, R2-ENGINE-1149). Only a hit by accuracy or an empty physical
+// pair admits the triple. The second pair always uses signed Water protection.
 func (w *World) resolveBlow(ai, ti int, obs *castObs) {
 	if !w.rules.Listens(rules.AttackFinished) {
 		w.applyBlow(ai, ti, obs)
@@ -1019,44 +1004,20 @@ func resolvedBlowDamage(a, t *Entity, dmg int64, primaryAdmitted, secondaryAdded
 	if !primaryAdmitted {
 		dmg = 0
 	} else {
-		if !a.AlwaysHits && dmg > 0 {
-			dmg -= int64(t.Absorption)
-		}
-		if dmg < 0 {
-			dmg = 0
-		}
-		if dmg > 0 {
-			if a.XPSlot == 0 {
-				value := uint8(0)
-				if t.ActorLoad.Source.Class != 0 {
-					value = t.ActorLoad.Source.Defence[16]
-				} else if t.NativeBasis.DefenceByteKnown(16) {
-					value = t.NativeBasis.Defence[16]
-				}
-				dmg = resistPhysicalDamage(dmg, value)
-			} else if slot := int(a.XPSlot) - 1; slot >= 0 && slot < len(t.Resistance) {
-				dmg = resistPhysicalDamage(dmg, t.Resistance[slot])
-			}
-		}
+		dmg = primaryBlow(a, t, dmg)
 	}
 	if secondPresent {
 		component := int64(a.SecondBase) + spreadUnder(roll, int64(a.SecondSpread))
 		// target+0xc6 is signed Water protection, not the third selector.
 		// Do not pre-clamp it: a negative word amplifies this component.
-		component = (component*(100-int64(t.Protection[1])) + 75) / 100
-		if component > 0 {
-			dmg += component
-		}
+		dmg += protectedBlow(component, t.Protection[1])
 	}
 	if secondaryPresent && primaryAdmitted && secondaryAdded {
 		component := int64(secondary.Base) + spreadUnder(roll, int64(secondary.Spread))
 		// The protection word is signed and unbounded: a negative one raises
 		// the component, and only the result is clamped (HERO-CLAMP-030,
 		// R2-ENGINE-1830).
-		component = (component*(100-int64(t.Protection[secondary.Selector])) + 75) / 100
-		if component > 0 {
-			dmg += component
-		}
+		dmg += protectedBlow(component, t.Protection[secondary.Selector])
 	}
 	return dmg
 }
@@ -1145,6 +1106,10 @@ func refusesFlyerWeapon(a, t Entity, weapon ItemInstance) bool {
 	}
 	d := weapon.SourceEquipment.Definition
 	return d.Present && d.AttackType != flyerBlowAttackType
+}
+
+func (w *World) flyerNeedsBow(a, t Entity) bool {
+	return w.game.blow.flyerRefusal && refusesFlyerWeapon(a, t, ItemInstance{})
 }
 
 var firstGameBlow = blowRule{}

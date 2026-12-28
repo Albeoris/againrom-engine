@@ -60,6 +60,12 @@ func (v *Viewer) tooltipTarget() tooltipTarget {
 			return t
 		}
 	}
+	if tip, hit := v.weaponTooltip(image.Pt(v.cursorX, v.cursorY)); hit {
+		return tip
+	}
+	if panel := v.autocastPanel(); panel.contains(image.Pt(v.cursorX, v.cursorY)) {
+		return v.autocastTooltip(panel)
+	}
 	if lines, ok := v.hoveredItemInfoAt(v.cursorX, v.cursorY); ok {
 		return v.itemTip().Target(lines, v.font, 0)
 	}

@@ -46,8 +46,9 @@ func (w *World) cornerClear(s *routeScratch, r relation, self int, x, y, dx, dy 
 
 // costItem is one heap entry: a cell and the cost it was pushed with.
 type costItem struct {
-	cost uint64
-	c    cell
+	first cell
+	cost  uint64
+	c     cell
 }
 
 // costHeap orders by cost, then by y, then by x.
@@ -152,7 +153,7 @@ func (w *World) optimisedRoute(s *routeScratch, self int, r relation, half int32
 		return nil, false
 	}
 
-	w.floodCosts(s, self, r, win, target, nil, nil)
+	w.floodCosts(s, self, r, win, target, costSearch{})
 
 	total, found := uint64(0), false
 	w.eachLegalStep(s, win, r, self, start, func(_ cell, cost uint64) {
@@ -204,14 +205,21 @@ func (w *World) optimisedRoute(s *routeScratch, self int, r relation, half int32
 
 const blockedCost = ^uint64(0)
 
+type costSearch struct {
+	parent  []cell
+	visit   func(costItem) bool
+	arrival func(*World, costItem, cell) (uint64, bool)
+}
+
 // Routes price the reverse step into the popped cell. A visitor searches
 // forward from the actor and may stop once its destinations are settled.
-func (w *World) floodCosts(s *routeScratch, self int, r relation, win window, origin cell, parent []cell, visit func(costItem) bool) {
+func (w *World) floodCosts(s *routeScratch, self int, r relation, win window, origin cell, search costSearch) (cell, bool) {
+	visit := search.visit
 	dom := w.entities[self].Domain
 
 	ti, ok := w.cellIndex(origin.x, origin.y)
 	if !ok {
-		return
+		return cell{}, false
 	}
 	s.plane[ti] = 1 // cost 0, held as cost+1
 	s.touched = append(s.touched, ti)
@@ -226,8 +234,8 @@ func (w *World) floodCosts(s *routeScratch, self int, r relation, win window, or
 			// deletion keeps the heap free of any index to maintain.
 			continue
 		}
-		if visit != nil && visit(it) {
-			return
+		if visit != nil && (it.c != origin || search.arrival == nil) && visit(it) {
+			return it.first, true
 		}
 		for dx := int32(-1); dx <= 1; dx++ {
 			for dy := int32(-1); dy <= 1; dy++ {
@@ -255,11 +263,21 @@ func (w *World) floodCosts(s *routeScratch, self int, r relation, win window, or
 				if (visit == nil || w.mode == ModeOptimised) && !w.cornerClear(s, r, self, it.c.x, it.c.y, dx, dy) {
 					continue
 				}
-				entered := it.c
-				if visit != nil {
-					entered = cell{nx, ny}
+				next := cell{nx, ny}
+				var cost uint64
+				if search.arrival != nil {
+					cost, ok = search.arrival(w, it, next)
+					if !ok {
+						continue
+					}
+				} else {
+					entered := it.c
+					if visit != nil {
+						entered = next
+					}
+					cost = it.cost + stepCost(dom, w.costAt(entered), dx, dy)
 				}
-				held := it.cost + stepCost(dom, w.costAt(entered), dx, dy) + 1
+				held := cost + 1
 				if s.plane[ni] != 0 && held >= s.plane[ni] {
 					continue
 				}
@@ -267,13 +285,18 @@ func (w *World) floodCosts(s *routeScratch, self int, r relation, win window, or
 					s.touched = append(s.touched, ni)
 				}
 				s.plane[ni] = held
-				if parent != nil {
-					parent[ni] = it.c
+				if search.parent != nil {
+					search.parent[ni] = it.c
 				}
-				h.push(costItem{cost: held - 1, c: cell{x: nx, y: ny}})
+				first := it.first
+				if it.c == origin {
+					first = next
+				}
+				h.push(costItem{cost: cost, c: next, first: first})
 			}
 		}
 	}
+	return cell{}, false
 }
 
 // eachLegalStep calls yield for each neighbour of from that a route may step to

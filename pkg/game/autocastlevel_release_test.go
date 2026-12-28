@@ -52,9 +52,12 @@ func autoCastLevelFront(t *testing.T) *FrontEnd {
 
 // autoCastColdLoad opens raw in a fresh process through the original-SAV
 // restore route. Its profile holds level, which a second-game LOAD keeps.
-func autoCastColdLoad(t *testing.T, raw []byte, level int) *FrontEnd {
+func autoCastColdLoad(t *testing.T, raw []byte, level int, profile ...sim.Rules) *FrontEnd {
 	t.Helper()
 	cold := autoCastLevelFront(t)
+	if len(profile) > 0 {
+		cold.Table.Rules = profile[0]
+	}
 	cold.Options = OptionsStore{Path: filepath.Join(t.TempDir(), "options.txt")}
 	if err := cold.Options.setGameOption(ui.GameOptionAutoCast, level); err != nil {
 		t.Fatal(err)

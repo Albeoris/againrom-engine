@@ -2613,8 +2613,8 @@ func (mw *mapWorld) frameAdvance(advance func()) {
 	mw.pressEnded = true
 	mw.refreshInventorySelection()
 	mw.observeWeapons()
-	mw.advanceWeaponSwaps()
 	mw.takeInventoryRequests()
+	mw.advanceWeaponSwaps()
 	advance()
 	mw.refreshPlayerPages()
 	mw.refreshPack()
@@ -2710,6 +2710,7 @@ func (mw *mapWorld) switchInventorySubject(selected uint32) {
 	mw.invWeaponEverEquipped = mw.resolveWeaponMaterialized(&mw.mission.party[index], mapload.EquipmentOf(worn))
 	subject, stacks := mw.gearSubjectOf(member, sim.EntityID(selected), mw.invWeaponEverEquipped)
 	mw.invSubject, mw.invSubjectSet, mw.invTrackedSet, mw.invCodes = subject, true, false, stacks
+	mw.weaponSwap.portrait = 0
 	// eq IS THE RAW ARRAY, read for invEquipment — rearm's own tracker, which
 	// must stay narrow (its own doc on currentFigureEquipment). SlotInfo,
 	// invFigureEquipment AND bodyEquipment go through currentFigureEquipment
@@ -3508,18 +3509,20 @@ func (mw *mapWorld) refreshEquipment() {
 	if len(mw.pending) == 0 {
 		mw.invDollGesture = false
 	}
-	if eq == mw.invFigureEquipment && doll == mw.invParty.doll &&
+	fig := mw.invFigureID()
+	if fig.Reserve == mw.weaponSwap.portrait && eq == mw.invFigureEquipment && doll == mw.invParty.doll &&
 		itemEquipmentStateEqual(figureItems, mw.invFigureEquipmentItems) &&
 		fallback == mw.invSubject.WeaponFallback &&
 		sim.SamePositions(layers, mw.invFigureLayers) {
 		mw.invFigureEquipmentItems = figureItems
 		return
 	}
+	mw.weaponSwap.portrait = fig.Reserve
 	previousPositions := mw.invFigureLayers
 	mw.invFigureLayers, mw.invParty.doll = layers, doll
 	// The mask moves with the figure: a mask of the previous equipment would
 	// answer a hover or a press with the old slot boundaries.
-	mw.layerSubject(&mw.invSubject, eq, layers, mw.invFigureID())
+	mw.layerSubject(&mw.invSubject, eq, layers, fig)
 	// THE POPUP'S OWN WORN TEXT MOVES WITH THE FIGURE AND THE SLOTS (0151,
 	// defect 5), on the SAME eq this call already resolved — a second read
 	// of the equipment array here would be a second answer to a question
@@ -4701,6 +4704,9 @@ func (mw *mapWorld) tickWithCastSink(sink func([]sim.CastEvent)) int {
 // keeps only the state a projection would have written, for a no-window
 // instrument advancing several ticks before it reads the viewer.
 func (mw *mapWorld) tickStep(sink func([]sim.CastEvent), project bool, reportSink ...func(sim.Report)) int {
+	if mw.lockstep == nil {
+		mw.prepareWeaponOrders()
+	}
 	mw.bindFlightInputs()
 	if mw.mission != nil && mw.mission.state != nil && mw.mission.state.resumeBookWalk {
 		ms := mw.mission.state
@@ -4727,6 +4733,7 @@ func (mw *mapWorld) tickStep(sink func([]sim.CastEvent), project bool, reportSin
 	part, endParts := mw.cheats.statistics.partClock()
 	report := sim.StepTimed(mw.world, cmds, &mw.deals, part)
 	endParts()
+	mw.noteWeaponThreats(report)
 	unbind()
 	mw.observeTurnTime(time.Since(stepped))
 	if mw.world.PlayerLeft(mw.localSlot) {
@@ -5755,7 +5762,7 @@ func (mw *mapWorld) projectEntities(target unitProjection) []ui.MapEntity {
 			DrawCategory:    category,
 			SpellStateKnown: true, KnownSpells: e.KnownSpells,
 			CastCapable: (clientClass == 0x17 || clientClass == 0x18) && e.KnownSpells != 0,
-			AutoSpell:   projectedAutocast(orders, e.ID, e.AutoSpell),
+			AutoSpell:   uint32(mw.projectedAutocast(orders, e).AutoSpell),
 			Cell:        cell, Step: step, Route: mw.routeOf(e.ID),
 			Name: name, Life: lifeOf(&e), HP: int(e.HP), MaxHP: int(e.MaxHP),
 			Untargetable: !e.OrdinaryTargetable(),

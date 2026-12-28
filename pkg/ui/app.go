@@ -1250,6 +1250,8 @@ func (a *App) dropWidgetLatches() {
 	}
 	if v := f.viewer; v != nil {
 		v.gold.press.Clear()
+		v.autocastPress.Clear()
+		v.weapons.press.Clear()
 		v.gold.textHeld = false
 		if (v.invGrab || v.minimapGrab) && !v.goldModalOpen() {
 			v.cancelPointerGesture()
@@ -1593,6 +1595,10 @@ func (a *App) step(in appInput, now time.Time) (exit bool) {
 		// The open Drop Gold editor owns Escape as its cancel.
 		if v := a.flow.viewer; v != nil && a.flow.screen == ScreenMap && v.goldModalOpen() && !in.Unfocused {
 			v.cancelGold()
+			return false
+		}
+		if v := a.flow.viewer; v != nil && a.flow.screen == ScreenMap && !v.popupOpen() && !in.Unfocused && v.weapons.open {
+			v.weapons.close()
 			return false
 		}
 		if a.flow.screen == ScreenSave || a.flow.screen == ScreenMod && a.flow.modUI.back == ScreenGameMenu {

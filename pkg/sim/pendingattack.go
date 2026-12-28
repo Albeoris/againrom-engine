@@ -60,6 +60,9 @@ func (w *World) SetStruckVictims(v []ActorVictim) { w.struck = v }
 
 // ActiveVictim is the victim word actor+0x5c names, while the World holds it.
 func (w *World) ActiveVictim(e Entity) (EntityID, AttackTargetKind, bool) {
+	if e.HasBodyTarget {
+		return e.BodyTarget, AttackTargetUnit, true
+	}
 	if e.HasAttackTarget && !w.BetweenStrikes(e) {
 		return e.AttackTarget, e.AttackTargetKind, true
 	}

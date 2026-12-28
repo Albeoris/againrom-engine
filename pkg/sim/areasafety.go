@@ -34,23 +34,11 @@ func (w *World) exposedOwn(ci int, x, y int32, rule SpellRule, each func(i int))
 func (w *World) ownBodiesIn(ci int, x, y int32, rule SpellRule, each func(i int)) {
 	caster := w.entities[ci]
 	e := cellEffect{Key: cellKey(x, y), Spell: rule.ID, Mode: areaModeFor(rule), Direction: areaDirection(caster.X, caster.Y, x, y)}
-	var cells []uint16
-	switch e.Mode {
-	case areaModeBlast:
-		cells = w.blastCellsInMap(x, y, int32(rule.Radius))
-	case areaModeRing:
-		if ringStageDraws(rule.arm()) {
-			cells = w.ringCellsAtOffsets(e, meteorStormFootprint())
-		} else {
-			for stage := 0; stage < ringStageCount(rule.arm()); stage++ {
-				cells = append(cells, w.ringStageCells(e, stage)...)
-			}
-		}
-	default:
-		paint := w.cloudPaintCells(rule, x, y, e.Direction, int32(rule.Radius))
-		cells = w.cloudPulseCellsWithPaint(e.Key, rule.arm(), int32(rule.Radius), paint)
+	var paint []uint16
+	if e.Mode == areaModeCloud {
+		paint = w.cloudPaintCells(rule, x, y, e.Direction, int32(rule.Radius))
 	}
-	for _, k := range cells {
+	for _, k := range w.areaEnvelope(e, rule, paint) {
 		x, y := keyCell(k)
 		ground, air := w.cellLayerOccupants(x, y)
 		groups := [][]int{ground}
@@ -75,6 +63,25 @@ func (w *World) ownBodiesIn(ci int, x, y int32, rule SpellRule, each func(i int)
 func (w *World) sameSide(ci, i int) bool {
 	caster, unit := &w.entities[ci], &w.entities[i]
 	return unit.ID == caster.ID || unit.Owner == caster.Owner || w.relations.Locked(caster.Owner, unit.Owner)
+}
+
+func (w *World) areaEnvelope(e cellEffect, rule SpellRule, paint []uint16) []uint16 {
+	switch e.Mode {
+	case areaModeBlast:
+		x, y := keyCell(e.Key)
+		return w.blastCellsInMap(x, y, int32(rule.Radius))
+	case areaModeRing:
+		if ringStageDraws(rule.arm()) {
+			return w.ringCellsAtOffsets(e, meteorStormFootprint())
+		}
+		var cells []uint16
+		for stage := 0; stage < ringStageCount(rule.arm()); stage++ {
+			cells = append(cells, w.ringStageCells(e, stage)...)
+		}
+		return cells
+	default:
+		return w.cloudPulseCellsWithPaint(e.Key, rule.arm(), int32(rule.Radius), paint)
+	}
 }
 
 // R2-ENGINE-4365. A positive square permits the cast at the original victim.

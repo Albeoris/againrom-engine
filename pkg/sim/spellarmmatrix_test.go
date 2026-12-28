@@ -56,7 +56,7 @@ var spellArmRecord = map[string]armAnswers{
 	"teleport":         bothGames(armSet(26)),
 	"pointTarget":      bothGames(armSet(26)),
 	"fastRange":        bothGames(armSet(26)),
-	"manualOnly":       bothGames(armSet(26)),
+	"manualOnly":       bothGames(armSet(4, 26)),
 	"controlSpirit":    bothGames(armSet(25)),
 	"summon":           bothGames(armSet(armSummon)),
 	"stoneCurse":       bothGames(armSet(20)),

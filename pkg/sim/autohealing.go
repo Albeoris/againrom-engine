@@ -181,10 +181,10 @@ func (w *World) unarmedHeal(ci int) (SpellRule, bool) {
 			return SpellRule{}, false
 		}
 		heal, ok := w.bookSpell(w.entities[ci], uint32(w.healSpell()))
-		return heal, ok && heal.Restorative
+		return heal, ok && heal.Restorative && w.inheritsAutoSpell(ci, heal.ID)
 	}
 	heal, ok := w.knownRestorative(ci)
-	return heal, ok && w.affordsAutoHeal(ci, heal)
+	return heal, ok && w.inheritsAutoSpell(ci, heal.ID) && w.affordsAutoHeal(ci, heal)
 }
 
 // Handover joins the current player's policy. Do this at the ownership writer,
@@ -240,11 +240,12 @@ func (w *World) staffHealer(i int) bool {
 
 // armsDamage reports a damaging book spell armed for automatic casting.
 func (w *World) armsDamage(e Entity) bool {
-	if e.AutoSpell == 0 {
-		return false
+	for spell := range w.armedBook(&e) {
+		if spell.Damaging {
+			return true
+		}
 	}
-	armed, ok := w.bookSpell(e, uint32(e.AutoSpell))
-	return ok && armed.Damaging
+	return false
 }
 
 // attackedTogether reports whether the command at index k is one of several

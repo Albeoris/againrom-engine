@@ -152,7 +152,7 @@ func (w *World) castOptions(ci int) []rules.CastSpell {
 			continue
 		}
 		rule, p, refusal := w.bookCastRow(caster, uint32(id), false)
-		if refusal != "" || !CastsUnbidden(rule) || !bookAffords(caster, rule) {
+		if refusal != "" || !ordinaryAutoCast(rule) || !bookAffords(caster, rule) {
 			continue
 		}
 		s := &offers.rows[id]

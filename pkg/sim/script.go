@@ -1761,13 +1761,17 @@ func (w *World) moveScriptedUnit(i int, x, y int32, obs *castObs) {
 // keeps it and takes the post alone.
 func (w *World) teleportUnit(i int, x, y int32, obs *castObs) {
 	e := w.entities[i]
-	later := e.HasAttackTarget || e.HasPendingAttackTarget ||
+	changed := w.escapeOrderWaiting(i)
+	later := changed || e.HasAttackTarget || e.HasPendingAttackTarget ||
 		e.PendingOrder.Kind != PendingNone && e.PendingOrder.Kind != PendingScroll
 	if !later || !w.HumanOwner(e.Owner) {
 		w.moveScriptedUnit(i, x, y, obs)
 		return
 	}
 	if w.relocateActor(i, x, y, obs) {
+		if changed && e.HasTarget {
+			w.walkToCell(i, e.TargetX, e.TargetY, false)
+		}
 		w.latchPost(i)
 		w.syncSavedPost(i)
 	}

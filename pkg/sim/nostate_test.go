@@ -308,6 +308,8 @@ var nstPinned = []struct {
 		{"SeeInvisible", "uint8"},
 		{"Reach", "uint8"},
 		{"AttackTarget", "sim.EntityID"},
+		{"BodyTarget", "sim.EntityID"},
+		{"HasBodyTarget", "bool"},
 		{"AttackTargetKind", "sim.AttackTargetKind"},
 		{"HasAttackTarget", "bool"},
 		{"PendingAttackTarget", "sim.EntityID"},
@@ -377,8 +379,7 @@ var nstPinned = []struct {
 		// earned, its own Mind, its own experience value, the slot a gain it earns
 		// is credited to, and whether its class gains at all — read and written
 		// by payExperience, a later task's own routine.
-		{"SkillXP", "[6]int32"},
-		{"WeaponPractice", "sim.WeaponPractice"},
+		{"SkillXP", "[6]int32"}, {"WeaponPractice", "sim.WeaponPractice"},
 		{"Reaction", "int32"}, {"Mind", "int32"}, {"Spirit", "int32"}, {"XPValue", "int32"},
 		{"TypeID", "int32"}, {"GoldChance", "int32"},
 		{"TreasureMin", "int32"}, {"TreasureMax", "int32"},
@@ -402,7 +403,8 @@ var nstPinned = []struct {
 		{"WeaponSpellSource", "sim.WeaponSpellSource"},
 		{"HeldCastSpell", "uint16"},
 		{"HeldCastLevel", "int32"},
-		{"AutoSpell", "uint16"}, {"CastWait", "uint16"},
+		{"AutoSpell", "uint16"}, {"AutoSpells", "sim.AutoSpellSettings"}, {"SpellThreat", "[4]uint8"},
+		{"Tactics", "sim.AutoTactics"}, {"CastHistory", "sim.AutoCastHistory"}, {"CastWait", "uint16"},
 		{"SpellFX", "uint16"}, {"SpellFXSpell", "uint8"},
 		{"Protection", "[5]int32"}, {"Resistance", "[5]uint8"}, {"TokenSize", "uint8"},
 		{"EscortTarget", "sim.EntityID"}, {"HasEscortTarget", "bool"},

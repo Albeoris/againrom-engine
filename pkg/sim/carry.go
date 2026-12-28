@@ -481,6 +481,18 @@ func (w *World) CarriedStacks(id EntityID) ([]ItemStack, bool) {
 	return cloneStacks(w.carried[i]), true
 }
 
+func (w *World) CarriedUnitIndex(id EntityID, item ItemInstance) int {
+	i := indexOfEntity(w.entities, id)
+	if i >= 0 {
+		for j, st := range w.carried[i] {
+			if st.Count > 0 && st.Code == item.Code && SameUnit(st.ItemInstance, item, UnitWorn) {
+				return j
+			}
+		}
+	}
+	return -1
+}
+
 // CarriedItems returns one complete item instance per unit. It is the
 // transfer and campaign-boundary reader; Carried remains the code projection
 // used by older display and diagnostic callers.

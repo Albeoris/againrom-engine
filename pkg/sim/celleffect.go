@@ -214,8 +214,8 @@ func (w *World) tickCellEffect(index int, obs *castObs) bool {
 	if ok && e.Mode == areaModeRing {
 		e.Phase++
 		phase := int(e.Phase) - int(ringStageDelay(w.spellArm(e.Spell)))
-		if phase >= 0 && phase%3 == 0 {
-			if w.paintAreaRingStage(&e, rule, phase/3, obs) {
+		if phase >= 0 && phase%ringStageInterval == 0 {
+			if w.paintAreaRingStage(&e, rule, phase/ringStageInterval, obs) {
 				w.clearAreaCells(e)
 				return false
 			}
@@ -251,6 +251,8 @@ func (w *World) pulseAreaCloud(e cellEffect, rule SpellRule) {
 	rule = areaRule(e, rule)
 	w.applyAreaCells(e, rule, w.cloudPulseCells(e.Key, w.spellArm(e.Spell), int32(rule.Radius)))
 }
+
+const ringStageInterval = 3
 
 // paintAreaRingStage paints and hits one stage and reports the last stage.
 func (w *World) paintAreaRingStage(e *cellEffect, rule SpellRule, stage int, obs *castObs) bool {
@@ -761,12 +763,16 @@ func (w *World) skipBlockedStructures(cells []uint16) []uint16 {
 }
 
 // cloudPaintCells is the shared cloud-layer cell painter (MAGIC-489, R2-ENGINE-793).
-func (w *World) cloudPaintCells(rule SpellRule, x, y int32, dir uint8, radius int32) []uint16 {
+func (w *World) cloudPaintCells(rule SpellRule, x, y int32, dir uint8, radius int32, occupancy ...func([]uint16) []uint16) []uint16 {
 	var cells []uint16
 	if rule.Distribution == distributionWall {
 		cells = w.wallCells(x, y, dir)
 		if areaArmBlocks(rule.arm()) {
-			cells = w.skipOccupiedGround(cells)
+			filter := w.skipOccupiedGround
+			if len(occupancy) > 0 {
+				filter = occupancy[0]
+			}
+			cells = filter(cells)
 		}
 	} else {
 		cells = w.diamondCells(x, y, radius)
@@ -947,6 +953,11 @@ func sacrificeDamage(caster Entity, power uint16) (int32, int32) {
 	return int32(uint8(base)), int32(uint8(spread))
 }
 
+func (rule SpellRule) withAreaDamage(low, high int32) SpellRule {
+	rule.DamageMin, rule.DamageMax, rule.Damaging = low, high, true
+	return rule
+}
+
 // applyAreaCells lands an area on its cells: the fresh rule's own effect, or
 // the effect an area carries from a save or a delivery in place of it.
 func (w *World) applyAreaCells(e cellEffect, rule SpellRule, cells []uint16) {
@@ -1022,7 +1033,7 @@ func (w *World) areaPayloadOf(e cellEffect, rule SpellRule) (areaLanding, bool) 
 	}
 	power := areaPowerWord(e.Power)
 	if e.DamageMin != 0 || e.DamageMax != 0 {
-		rule.DamageMin, rule.DamageMax, rule.Damaging = e.DamageMin, e.DamageMax, true
+		rule = rule.withAreaDamage(e.DamageMin, e.DamageMax)
 		// Fire Sacrifice's stored pair is the constructed damage object,
 		// already derived from HP/mana/power, not a spell-table column pair.
 		power = 0

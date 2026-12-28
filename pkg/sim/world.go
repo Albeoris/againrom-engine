@@ -356,6 +356,8 @@ type Entity struct {
 	Reach uint8
 
 	AttackTarget            EntityID
+	BodyTarget              EntityID
+	HasBodyTarget           bool
 	AttackTargetKind        AttackTargetKind
 	HasAttackTarget         bool
 	PendingAttackTarget     EntityID
@@ -518,21 +520,8 @@ type Entity struct {
 
 	CommandGroup uint32
 
-	// SkillXP is the six per-slot experience integers this entity has earned,
-	// in slot order — slot 0 General, 1..5 the weapon skills. It is THE WHOLE
-	// OF THE EXPERIENCE STATE THIS PACKAGE HOLDS: a level is never carried,
-	// because deriving one from an experience needs pow and this package bans
-	// floats — S and its inverse live in pkg/data, outside the wall, and are
-	// read from these integers only where a level is WANTED: the panel, and
-	// nowhere on a tick path.
-	//
-	// EVERY SLOT IS SIGNED. Item-borne Poison may send a negative damage
-	// award, and the original sink adds that signed result without a matching
-	// level-decrement arm. It is
-	// canonical — carried by the byte form and hashed with everything else
-	// — and it has exactly one writer outside this file's own construct-
-	// and-decode pair: a later task's payExperience, the only routine in
-	// this package that ever adds to it.
+	// SkillXP holds whole awards in General and the five class skills.
+	// Item-borne Poison can subtract experience without lowering the level.
 	SkillXP        [skillSlots]int32
 	WeaponPractice WeaponPractice `json:",omitzero"`
 
@@ -651,25 +640,13 @@ type Entity struct {
 	HeldCastSpell uint16
 	HeldCastLevel int32
 
-	// AutoSpell is the one spell this entity casts UNBIDDEN, 0 for none, and
-	// CastWait is how many ticks are still to run before it may do so again.
-	//
-	// ZERO IS NONE, on WeaponSpell's own reserved-row ground above: the Spells
-	// collection's row 0 is allocated and never written, so no id of 0 ever
-	// names a spell and this field's zero value carries "no autocast" with no
-	// presence flag beside it. Every entity is built holding it.
-	//
-	// THE AUTOCAST IS NOT A SECOND CAST ARM. autoCast (spell.go) reaches
-	// castSpell — the same routine a KindCast command reaches — so an unbidden
-	// cast can do nothing a player could not have ordered by hand, and the two
-	// cannot come to disagree about the economy, the roll or the award.
-	//
-	// THE WAIT IS RESET ONLY BY AN APPLIED CAST. A refused attempt leaves it at
-	// zero and is retried on the next tick, which is what keeps a caster whose
-	// target stepped one cell out of range from going quiet for a whole period
-	// after it stepped back in.
-	AutoSpell uint16
-	CastWait  uint16
+	// AutoSpell is the legacy selection or the first enabled rule in AutoSpells.
+	AutoSpell   uint16
+	AutoSpells  AutoSpellSettings `json:",omitzero"`
+	SpellThreat [4]uint8          `json:",omitzero"`
+	Tactics     AutoTactics       `json:",omitzero"`
+	CastHistory AutoCastHistory   `json:",omitzero"`
+	CastWait    uint16
 
 	// SpellFX and SpellFXSpell are the SPELL EFFECT MARK this entity is
 	// carrying: how many ticks of it are left, and which spell set it. Both
@@ -2728,6 +2705,9 @@ func newWorld(seed uint64, b Bounds, mode Mode, t Terrain, ents []Entity, s *Scr
 		if err := cp[i].Book.Validate(cp[i].KnownSpells); err != nil {
 			return nil, fmt.Errorf("sim: entity %d: %w", cp[i].ID, err)
 		}
+		if !cp[i].validAutoSpells() {
+			return nil, fmt.Errorf("sim: entity %d: invalid automatic spells", cp[i].ID)
+		}
 		if err := secondaryDamageFault(cp[i].SecondaryDamage); err != nil {
 			return nil, fmt.Errorf("sim: entity %d: %w", cp[i].ID, err)
 		}
@@ -2739,6 +2719,9 @@ func newWorld(seed uint64, b Bounds, mode Mode, t Terrain, ents []Entity, s *Scr
 	// is what the decoder refuses, so the two stay in the relation the shapes
 	// above already stand in.
 	for i := range cp {
+		if cp[i].HasBodyTarget && indexOfEntity(cp, cp[i].BodyTarget) < 0 {
+			return nil, fmt.Errorf("sim: entity %d: missing body strike victim", cp[i].ID)
+		}
 		if cp[i].HasAttackTarget && cp[i].AttackTargetKind == AttackTargetUnit {
 			vi := indexOfEntity(cp, cp[i].AttackTarget)
 			if vi < 0 {
@@ -3015,7 +2998,7 @@ func (w *World) quietSessionBlow(ai, ti int) bool {
 // spell damage, a Fire Ball's copy too: hit or miss, when the attacker has a
 // definition (AI-650, MAGIC-473, R2-ENGINE-2967, R2-ENGINE-3572).
 func (w *World) flipOnResolvedBlow(ai, ti int) {
-	if ai < 0 || ai >= len(w.entities) || !sourceHasDefinition(w.entities[ai]) || w.quietSessionBlow(ai, ti) {
+	if ai < 0 || ai >= len(w.entities) || w.entities[ai].HasBodyTarget || !sourceHasDefinition(w.entities[ai]) || w.quietSessionBlow(ai, ti) {
 		return
 	}
 	w.flipOnBlow(ai, ti, blowDirect)
