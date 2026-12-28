@@ -378,6 +378,7 @@ var nstPinned = []struct {
 		// is credited to, and whether its class gains at all — read and written
 		// by payExperience, a later task's own routine.
 		{"SkillXP", "[6]int32"},
+		{"WeaponPractice", "sim.WeaponPractice"},
 		{"Reaction", "int32"}, {"Mind", "int32"}, {"Spirit", "int32"}, {"XPValue", "int32"},
 		{"TypeID", "int32"}, {"GoldChance", "int32"},
 		{"TreasureMin", "int32"}, {"TreasureMax", "int32"},

@@ -533,7 +533,8 @@ type Entity struct {
 	// — and it has exactly one writer outside this file's own construct-
 	// and-decode pair: a later task's payExperience, the only routine in
 	// this package that ever adds to it.
-	SkillXP [skillSlots]int32
+	SkillXP        [skillSlots]int32
+	WeaponPractice WeaponPractice `json:",omitzero"`
 
 	// Reaction, Mind and Spirit are the entity's own statistics. Mind is the
 	// one statistic a gain's scaling reads. It is carried WHOLE and refused

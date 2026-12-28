@@ -34,9 +34,9 @@ type currentPartyPolicy struct {
 	// none and its party walks in list order.
 	Entry int `json:",omitempty"`
 	// PackIndex is the insert index of a pack with no carried load.
-	PackIndex sim.PackIndex `json:",omitempty"`
-	// AutoSpell is the member's automatic spell in the town.
-	AutoSpell uint16 `json:",omitempty"`
+	PackIndex      sim.PackIndex      `json:",omitempty"`
+	AutoSpell      uint16             `json:",omitempty"`
+	WeaponPractice sim.WeaponPractice `json:",omitzero"`
 }
 
 type currentPartyFace struct {
@@ -62,7 +62,8 @@ func capturePartyPolicy(p mapload.PartyMember, c sav.DocumentCharacter, table *m
 		body = string(table.Mods.Bodies.SavedBody(data.HeroBody(p.Body), p.Class))
 	}
 	out := &currentPartyPolicy{
-		Temporary: p.Temporary, PlayerCharacter: p.PlayerCharacter, MercenaryType: p.MercenaryType,
+		WeaponPractice: p.WeaponPractice,
+		Temporary:      p.Temporary, PlayerCharacter: p.PlayerCharacter, MercenaryType: p.MercenaryType,
 		CampaignHire: p.CampaignHire, CampaignUnit: p.CampaignUnit,
 		CompanionNPC: p.CompanionNPC, OwnName: p.OwnName, Body: []byte(body), BodyDir: []byte(p.BodyDir), FigureDir: []byte(p.FigureDir),
 		Mage: p.Mage, HealthColumn: p.Profile.HealthColumn, ManaColumn: p.Profile.ManaColumn,
@@ -81,7 +82,8 @@ func capturePartyPolicy(p mapload.PartyMember, c sav.DocumentCharacter, table *m
 
 func (p currentPartyPolicy) member() mapload.PartyMember {
 	out := mapload.PartyMember{
-		Temporary: p.Temporary, PlayerCharacter: p.PlayerCharacter, MercenaryType: p.MercenaryType,
+		WeaponPractice: p.WeaponPractice,
+		Temporary:      p.Temporary, PlayerCharacter: p.PlayerCharacter, MercenaryType: p.MercenaryType,
 		CampaignHire: p.CampaignHire, CampaignUnit: p.CampaignUnit,
 		CompanionNPC: p.CompanionNPC, OwnName: p.OwnName, Body: string(p.Body), BodyDir: string(p.BodyDir), FigureDir: string(p.FigureDir),
 		Mage: p.Mage, Profile: data.Profile{Fighter: p.UnitFighter, HealthColumn: p.HealthColumn, ManaColumn: p.ManaColumn},
