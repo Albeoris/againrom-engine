@@ -143,21 +143,8 @@ const (
 	// the world, the guarantee the command queue already gives equip and
 	// now gives its inverse too.
 	KindUnequip uint8 = 10
-	// KindAutocast sets the entity's own AUTOCAST SPELL to the id in X, 0
-	// clearing it. Y is unread.
-	//
-	// IT IS A COMMAND AND NOT A SETTER, and that is the whole reason the toggle
-	// costs a kind at all: the autocast is canonical state, so a front end
-	// reaching in to write it directly would put a world change outside the one
-	// entry point Step is, and a replay of the same command stream would then
-	// not reproduce it. Through the queue it applies in slice order and replays
-	// identically on every peer holding the world, which is the guarantee every
-	// other kind here already gives.
-	//
-	// THE ARM REFUSES NOTHING ABOUT THE ID. An id naming no row of this
-	// world's table is a runtime answer — autoCast simply finds nothing to
-	// cast (spell.go) — on WeaponSpell's own ground (world.go), and an id
-	// wider than the field is narrowed to 0, which is "no autocast".
+	// KindAutocast edits spell X with settings Y and reserve Spell. Zero Y retains
+	// the single-selection command used by historical replays.
 	KindAutocast uint8 = 11
 	// KindCastAt orders a point-target spell at cell (X,Y). Spell carries the row id.
 	KindCastAt uint8 = 12
@@ -314,21 +301,9 @@ const killHP = -1
 // clearing rule below are the same under both, and both arms of the two-tier
 // arrangement run under it.
 //
-// The move is one cell, and it is all-or-nothing. There is no sliding along
-// whichever axis happens to be free, and an entity with no route keeps its cell
-// and its target whole — an obstacle is not an arrival, so HasTarget still tells
-// a caller the difference.
-//
-// An entity holding a target has exactly FIVE outcomes of its movement and there
-// is no sixth: it owes transit ticks, and pays one; or it advances one cell, takes on
-// that cell's transit and its stall count returns to zero; or its NEAR search
-// finds nothing, it keeps everything, and its stall count rises by one; or that
-// rise reaches the limit, and the target is cleared with no residue inside the
-// same tick that raised it; or its FAR search finds nothing and the target is
-// cleared in that same tick.
-//
-// Which search failed is the whole of what tells the last two apart, and the
-// asymmetry is the relations'. Occupancy changes every tick, so a near failure
+// A step moves one cell and resets the stall count. A walk can also end
+// beside an occupied destination, at the stall limit, or on a far failure.
+// Occupancy changes every tick, so a near failure
 // is worth waiting out and the count measures how long a unit has been waiting.
 // Terrain does not change while a world is advanced, so a far failure is a
 // verdict rather than a delay: a unit that cannot reach its order will not be
@@ -436,6 +411,7 @@ type Report struct {
 	CastStarts    []CastStart
 	AreaWaits     []EntityID
 	ScriptCasts   []ScriptCastEvent
+	SpellThreats  []SpellImpact
 	AreaPaints    []AreaPaint
 	Damages       []DamageEvent
 	Texts         []TextEvent
@@ -485,7 +461,7 @@ func StepTimed(w *World, cmds []Command, deals DealSource, part func(StepPart)) 
 	obs := castObs{deals: deals, part: part}
 	stepWorld(w, cmds, nil, &obs, nil)
 	return Report{Tick: w.Tick(), ScriptMessages: obs.scriptMessages, TriggerTraces: obs.triggerTraces, Casts: obs.casts, CastStarts: obs.castStarts, AreaWaits: obs.areaWaits, ScriptCasts: obs.scriptCasts,
-		AreaPaints: obs.paints, Damages: obs.damages, Texts: obs.texts, Fallen: obs.fallen, Relocations: obs.relocations, CreatedActors: obs.createdActors,
+		AreaPaints: obs.paints, Damages: obs.damages, Texts: obs.texts, SpellThreats: obs.spellThreats, Fallen: obs.fallen, Relocations: obs.relocations, CreatedActors: obs.createdActors,
 		FlightStarts: obs.flightStarts, ProjectilePhases: obs.projectilePhases, ProjectileMarks: obs.projectileMarks, PurseCredits: obs.purseCredits,
 		ItemGrants: obs.itemGrants, Undressed: obs.undressed, Visits: obs.visits, SackPickups: obs.sackPickups, Settled: obs.settled,
 		Round: obs.round, Runes: obs.runes, CharacterSaves: obs.characterSaves, RefusedReplies: obs.refused}
@@ -549,7 +525,7 @@ func stepWorld(w *World, cmds []Command, tr *ScriptTrace, obs *castObs, withdraw
 
 // walkUnit advances unit i's movement over scratch, whose planes stand as the
 // units do. It reports a unit held on its cell, which does not strike either.
-func (w *World) walkUnit(scratch *routeScratch, i int, retreatHold bool) (cellHeld bool) {
+func (w *World) walkUnit(scratch *routeScratch, i int, retreatHold bool, position castStep) (cellHeld bool) {
 	e := &w.entities[i]
 	if e.Alive() && !e.OffMap && w.runPrimaryCell(i) {
 		return true
@@ -592,12 +568,8 @@ func (w *World) walkUnit(scratch *routeScratch, i int, retreatHold bool) (cellHe
 	if e.Turning() {
 		return false
 	}
-	// A CAST OWNS THE BODY THROUGH ITS WIND-UP AND ITS RECOVERY. The
-	// original keeps a cast's progress until its recovery ends, and a move
-	// order given meanwhile walks after that exit (MAGIC-311, AI-491). The
-	// move order stays attached and resumes afterward. The automatic cast
-	// cannot re-arm in front of it: it never acts while a move order is in
-	// force (autoCastMoment), so the walk always gets its tick.
+	// A move issued during a cast waits for recovery (MAGIC-311, AI-491).
+	// autoCastMoment reserves the next action for the walk.
 	if w.orderState(e).ownsBody() {
 		return false
 	}
@@ -638,6 +610,14 @@ func (w *World) walkUnit(scratch *routeScratch, i int, retreatHold bool) (cellHe
 		}
 		w.syncFootprint(i)
 		return false
+	}
+	if position.ok && !retreatHold && w.autoCastMoment(i) {
+		if w.advanceStep(scratch, i, position.at, false) != stepBlocked {
+			if e.HasTarget {
+				w.clearOrder(i)
+			}
+			return true
+		}
 	}
 	// AN ATTACKER IS AIMED BEFORE IT IS ADVANCED. An attack order carries a
 	// destination as well as a victim — the pursuit that lets an order name
@@ -709,6 +689,12 @@ func (w *World) walkUnit(scratch *routeScratch, i int, retreatHold bool) (cellHe
 		return false
 	}
 
+	goal := cell{x: e.TargetX, y: e.TargetY}
+	releaseBlocked := w.rules.PartyTactics()
+	if releaseBlocked && cellOf(e).chebyshevTo(goal) == 1 && w.playerMarch(i, goal) && w.destinationBlocked(scratch, i, goal) && !w.walkGoalHeldByEnemy(i) {
+		w.stopWalkOrder(i, true)
+		return false
+	}
 	if e.Walk.Waited || e.PendingOrder.Kind == PendingCollect && e.Stall != 0 {
 		return false // Until the Group pass sends the walk again (endBlockedWaits).
 	}
@@ -732,7 +718,9 @@ func (w *World) walkUnit(scratch *routeScratch, i int, retreatHold bool) (cellHe
 		// step it listed stays the walker's claim for a refusal's answer.
 		step := w.claimOf(i)
 		e.Walk = WalkRefresh{Age: e.Walk.Age}
-		w.clearClaimArrival(i)
+		if w.claimsWalk(i) {
+			w.clearClaimArrival(i)
+		}
 		// The stored route does not serve, so one far search: terrain alone,
 		// the whole map, the order's real destination, the budget of the
 		// mover's owner, and leave to SETTLE for a cell near the goal if it
@@ -852,8 +840,8 @@ func (w *World) walkUnit(scratch *routeScratch, i int, retreatHold bool) (cellHe
 				}
 				return false
 			}
-			// Any other walk with no victim ends refused at the sixteenth
-			// stalled pass (answerRefusedWalk).
+			// A refused march gets one group retry. Latching a second
+			// refusal releases the member for its standing actions.
 			e.Stall++
 			if e.PendingOrder.Collect && e.Stall >= stallLimit/2 && e.Stall < stallLimit && w.collectCrowded(i) {
 				w.routes[i] = nil
@@ -861,11 +849,15 @@ func (w *World) walkUnit(scratch *routeScratch, i int, retreatHold bool) (cellHe
 				w.awaitCollectPass(i, e.PendingOrder)
 				return false
 			}
-			if e.Stall >= stallLimit && w.keepsBlockedWalk(i) {
-				e.Stall = 0
-				return false
-			}
 			if e.Stall >= stallLimit {
+				if !releaseBlocked && w.keepsBlockedWalk(i) {
+					e.Stall = 0
+					return false
+				}
+				if releaseBlocked && w.playerMarch(i, goal) && w.savedGroups.stoodDownWalk(w.savedOrder(e.ID)) {
+					w.stopWalkOrder(i, true)
+					return false
+				}
 				walk := !e.HasAttackTarget
 				refused := w.pursuitRefused(scratch, i)
 				if w.restAt(scratch, i) && (refused || walk) {
@@ -1411,18 +1403,22 @@ func (w *World) Route(id EntityID) [][2]int32 {
 // and commit says whether this call keeps it. Only the advance commits.
 func (w *World) stepRate(e Entity, from, to cell, commit bool) (rate, transit int32) {
 	e = w.groupRateEntity(e)
+	return w.stepRateFor(e.Domain, moverSpeed(e), from, to, commit)
+}
+
+func (w *World) stepRateFor(domain Domain, speed int32, from, to cell, commit bool) (rate, transit int32) {
 	var costSrc, costDst, hSrc, hDst uint8
 	if w.describes(from) && w.describes(to) {
 		// Only the ground arm reads the cost plane, source cell first. A read
 		// of a layered cell divides its stored byte, and commit keeps that.
-		if e.Domain == DomainGround {
+		if domain == DomainGround {
 			costSrc, costDst = w.readCost(from, commit), w.readCost(to, commit)
 		} else {
 			costSrc, costDst = w.costAt(from), w.costAt(to)
 		}
 		hSrc, hDst = w.heightAt(from), w.heightAt(to)
 	}
-	v := w.game.rateOf(e.Domain, w.pathFinding().SpeedMultiplier, moverSpeed(e), costSrc, costDst, hSrc, hDst)
+	v := w.game.rateOf(domain, w.pathFinding().SpeedMultiplier, speed, costSrc, costDst, hSrc, hDst)
 	diagonal := from.x != to.x && from.y != to.y
 	if strideAxis(v, diagonal) == 0 {
 		return v, 1

@@ -60,6 +60,7 @@ func (w *World) blowKind(ai int) int8 {
 // hook with the caster, whether or not the child did damage (MAGIC-643, AI-650,
 // R2-ENGINE-1578).
 func (w *World) pointAttribution(ci, ti int, rule SpellRule) {
+	w.noteSpellThreat(ci, ti, rule)
 	if spellArmOf(rule.arm()).drain || rule.Defensive || ci < 0 || ci >= len(w.entities) || ti < 0 || ti >= len(w.entities) {
 		return
 	}
@@ -89,6 +90,7 @@ func (w *World) pointAttribution(ci, ti int, rule SpellRule) {
 // either definition or owner loss clears prior credit. The second game's
 // Darkness otherwise leaves the credit as it was (R2-ENGINE-985).
 func (w *World) areaAttribution(ci, ti int, rule SpellRule) {
+	w.noteSpellThreat(ci, ti, rule)
 	if areaRow(rule.arm()).unattributed || ci < 0 || ci >= len(w.entities) || ti < 0 || ti >= len(w.entities) {
 		return
 	}

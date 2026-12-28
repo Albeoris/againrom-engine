@@ -706,6 +706,9 @@ func (mw *mapWorld) tryLockstepTurn() (ticks, applied int) {
 	if !ready {
 		return 0, 0
 	}
+	if !s.follows() && len(mw.pending) > 0 {
+		mw.planWeaponOrders(true)
+	}
 	s.unsent.Commands = append(s.unsent.Commands, mw.drainLocalPending()...)
 	turnTicks := s.pace().ticks
 	mw.mergeDealLists(trades, wears)
@@ -715,11 +718,10 @@ func (mw *mapWorld) tryLockstepTurn() (ticks, applied int) {
 		if c.Kind == sim.KindLeaveSession && c.Group == sim.LostLine && mw.view != nil && !mw.world.PlayerLeaving(c.Player) {
 			mw.view.PostEngineMessage(mw.view.Words().Engine.Text("session.net.lost"), ui.MessageWhite, sessionNoticeLife)
 		}
-		if c.Entity != 0 && c.Kind != sim.KindHeroSetting && c.Kind != sim.KindHandSet {
+		if c.Entity != 0 && c.Kind != sim.KindHeroSetting && c.Kind != sim.KindHandSet && c.Kind != sim.KindAutocast {
 			mw.commanded[c.Entity] = true
 		}
 	}
-	var deferred []sim.Command
 	for i := range turnTicks {
 		applied += mw.tickStep(nil, i == turnTicks-1)
 		if mw.world.PlayerLeft(s.localSlot) {
@@ -727,13 +729,12 @@ func (mw *mapWorld) tryLockstepTurn() (ticks, applied int) {
 			return i + 1, applied
 		}
 		if len(mw.pending) > 0 {
-			deferred = append(deferred, mw.drainLocalPending()...)
+			s.unsent.Commands = append(s.unsent.Commands, mw.drainLocalPending()...)
 		}
 	}
 	mw.observeDiplomacy(turnCmds)
 	s.dropLeft(mw.world)
 	mw.dropDealLists(turnCmds)
-	s.unsent.Commands = append(s.unsent.Commands, deferred...)
 	if s.follows() {
 		// The player who enters sends nothing yet: he runs the turns already
 		// played and compares his worlds with the host's.
@@ -741,6 +742,10 @@ func (mw *mapWorld) tryLockstepTurn() (ticks, applied int) {
 			s.hashes.record(s.nextTurn, s.localSlot, mw.world.Hash())
 		}
 	} else {
+		mw.prepareWeaponOrders()
+		if len(mw.pending) > 0 {
+			s.unsent.Commands = append(s.unsent.Commands, mw.drainLocalPending()...)
+		}
 		mw.sendTurns(turn)
 	}
 	mw.passMapTime(turnTicks)

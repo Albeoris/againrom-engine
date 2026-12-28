@@ -67,7 +67,7 @@ func (w *World) encodeCasting(b []byte, off int) int {
 		if c.Retained {
 			b[off+23] = 1 + layoutBool(c.Repeats)
 		}
-		b[off+23] |= layoutBool(c.Unbidden) << 2
+		b[off+23] |= layoutBool(c.Unbidden)<<2 | layoutBool(c.OrderChanged)<<3
 		off += bookRecordLen
 	}
 	for _, e := range w.effects {
@@ -181,7 +181,8 @@ func decodeCasting(row *spellRow, data []byte, spells []SpellRule) ([]scriptCast
 				return nil, nil, nil, nil, 0, fmt.Errorf("sim: book cast %d has invalid completion flag", len(book))
 			}
 			c.Unbidden = data[off+23]&4 != 0
-			switch kept := data[off+23] &^ 4; kept {
+			c.OrderChanged = data[off+23]&8 != 0
+			switch kept := data[off+23] &^ 12; kept {
 			case 0:
 			case 1, 2:
 				c.Retained, c.Repeats = true, kept == 2
@@ -272,6 +273,9 @@ func decodeCasting(row *spellRow, data []byte, spells []SpellRule) ([]scriptCast
 // lawful id, so target existence is deliberately revalidated by the action on
 // the next tick rather than guessed here.
 func bookCastFault(c bookCast) string {
+	if c.OrderChanged && (!c.Unbidden || !c.AtCell) {
+		return "changed order outside an automatic cell cast"
+	}
 	if c.Progress > 3 {
 		return fmt.Sprintf("retry progress is %d, want 0..3", c.Progress)
 	}

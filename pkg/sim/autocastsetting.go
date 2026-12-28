@@ -457,6 +457,13 @@ func (w *World) trySupport(ci, ti int, arm uint16, buff, free bool, offers *cast
 	if w.unsafeUnorderedArea(ci, ti, rule) {
 		return false
 	}
+	if arm == hidingArm && w.rules.PartyTactics() && !w.computerControlledUnit(w.entities[ci]) {
+		p := w.castView(ci, w.castReachOf(w.entities[ci], rule)+12)
+		view := p.escapeThreats(rule)
+		if _, worth := p.hidingBenefit(&view, ti, AutoSpellRule{}, false); !worth {
+			return false
+		}
+	}
 	if free && !bookAffords(w.entities[ci], rule) {
 		return true
 	}
@@ -466,8 +473,14 @@ func (w *World) trySupport(ci, ti int, arm uint16, buff, free bool, offers *cast
 // autoCastAdmits is autoCastAt's book, cost and target admission of arm.
 func (w *World) autoCastAdmits(ci, ti int, arm uint16, free bool) (SpellRule, bool) {
 	id := w.spellIDOfArm(arm)
+	if !w.inheritsAutoSpell(ci, id) {
+		return SpellRule{}, false
+	}
 	rule, ok := w.bookSpell(w.entities[ci], uint32(id))
 	if !ok || !rule.runsArm(arm) || !knowsSpell(w.entities[ci], uint32(id)) || !free && !manaWordCovers(w.entities[ci].Mana, rule.ManaCost) {
+		return SpellRule{}, false
+	}
+	if !free && !rule.Restorative && int64(w.entities[ci].Mana)-int64(rule.ManaCost) < w.healFloor(&w.entities[ci]) {
 		return SpellRule{}, false
 	}
 	return rule, w.autoCastArmAdmits(arm, w.entities[ti])
@@ -560,12 +573,13 @@ func (w *World) autoCastCandidates(ci int, s AutoCastSetting, healsHostile bool)
 	if !w.walk.castBudget.visit(count) {
 		return nil
 	}
+	selfOnly := w.preserveHiding(ci)
 	var sight autoChoiceSight
 	var out []int
 	for n := range count {
 		i := w.choiceAt(n)
 		t := w.entities[i]
-		if !autoCastTargetAdmitted(t) {
+		if selfOnly && i != ci || !autoCastTargetAdmitted(t) {
 			continue
 		}
 		// Support policy keeps living or raisable actors with health.

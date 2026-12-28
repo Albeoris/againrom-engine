@@ -120,6 +120,7 @@ var missionLayers = []missionLayer{
 	pictureLayer("mission card", func(v *Viewer) hudLayer { return v.cardHUD.layer("missionCard") }, (*Viewer).missionCardDrawn),
 	pictureLayer("structure readout", func(v *Viewer) hudLayer { return v.structHUD.layer("structureReadout") }, (*Viewer).structureReadoutPresent),
 	pictureLayer("worn", func(v *Viewer) hudLayer { return v.wornHUD.layer("worn") }, (*Viewer).wornPresent),
+	pictureLayer("weapon sets", func(v *Viewer) hudLayer { return hudLayer{img: &v.weapons.img} }, (*Viewer).weaponPanelPresent),
 	// Boxes pushed over the frame, each with its darkening under it
 	// (MENU-240, MENU-242, R2-ENGINE-4180).
 	pictureLayer("gold", func(v *Viewer) hudLayer { return hudLayer{img: &v.goldImg} }, (*Viewer).goldModalPresent),

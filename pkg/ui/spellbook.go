@@ -85,6 +85,11 @@ type SpellEntry struct {
 	// alone puts the dashed border and the letter on the cell (DIV-7080,
 	// R2-ENGINE-4706).
 	Autocast bool
+	// A nil list is a standalone book. An empty list has no editable caster.
+	AutoRules                                              []BookAutocast
+	AutoHeal, AutoProtection, AutoPoisonWard, AutoTeleport bool
+	AutoHiding, AutoSacrifice                              bool
+	AutoAttack, AutoArea, AutoWall, AutoLead, AutoOverlap  bool
 }
 
 // BookItemCastUnit names one selected unit's own carried scroll in a multi-unit
@@ -423,6 +428,24 @@ func (v *Viewer) spellbookPresent() (*image.RGBA, image.Point, bool) {
 	if !ok {
 		return nil, image.Point{}, false
 	}
+	panel := v.autocastPanel()
+	if len(panel.controlLayout) == 0 {
+		return v.spellbookImage(bar, cols), bar.Min, true
+	}
+	var strip *image.RGBA
+	glyphs := text.RecordStream(func() {
+		strip = v.spellbookImage(bar, cols)
+	})
+	box := panel.rect(autoSurface).Union(panel.rect(autoTabs)).Union(bar)
+	img := image.NewRGBA(image.Rectangle{Max: box.Size()})
+	delta := bar.Min.Sub(box.Min)
+	drawPicture(img, strip, delta, img.Bounds(), pictureOver)
+	text.Append(glyphs, delta.X, delta.Y)
+	drawDialog(img, v.cardFont(), v.autocastDialog(panel, box.Min))
+	return img, box.Min, true
+}
+
+func (v *Viewer) spellbookImage(bar image.Rectangle, cols int) *image.RGBA {
 	var art *BottomHUDArt
 	font := v.font
 	if v.bottomHUDArt != nil && (v.spellbookFixed || !v.spellbookHeld) {
@@ -440,7 +463,7 @@ func (v *Viewer) spellbookPresent() (*image.RGBA, image.Point, bool) {
 			span.Max.X = span.Min.X + bookAtlasW(cols)
 		}
 		v.drawNoHeroText(img, span)
-		return img, bar.Min, true
+		return img
 	}
 	look, slots := bookLookOn(art, font), cmp.Or(v.quickSpells, &ShortcutSlots{})
 	for i, cell := range bookCellRects(bar, cols) {
@@ -453,7 +476,7 @@ func (v *Viewer) spellbookPresent() (*image.RGBA, image.Point, bool) {
 			}
 		}
 	}
-	return img, bar.Min, true
+	return img
 }
 
 // drawNoHeroText centres the install's own "no hero selected" line in span of
@@ -582,6 +605,7 @@ func drawOriginalQuickSpellMark(dst *image.RGBA, font *text.Font, cell image.Rec
 // leaves the selection exactly where the player put it.
 func (v *Viewer) SetSpellbook(owner uint32, entries []SpellEntry) {
 	if !v.spellbookHeld || owner != v.spellbookOwner {
+		v.closeAutocast()
 		v.selectedSpell = 0
 		if v.scrollOutlasts() {
 			v.clearSpellCast()
@@ -591,6 +615,9 @@ func (v *Viewer) SetSpellbook(owner uint32, entries []SpellEntry) {
 	}
 	v.spellbookHeld = true
 	v.spellbookOwner, v.spellbook = owner, entries
+	if v.autocastTab == autoSpell && !slices.ContainsFunc(entries, func(s SpellEntry) bool { return s.ID == v.selectedSpell && s.Autocast && !s.Unavailable }) {
+		v.closeAutocast()
+	}
 	v.spellbookFixed = false
 	if v.scrollDropped(false) {
 		v.clearScrollCast()
@@ -600,7 +627,9 @@ func (v *Viewer) SetSpellbook(owner uint32, entries []SpellEntry) {
 // ClearSpellbook is the frame with no unit selected: no bar stands and the
 // selected spell is dropped.
 func (v *Viewer) ClearSpellbook() {
+	v.mageSettings = nil
 	if v.spellbookHeld {
+		v.closeAutocast()
 		v.selectedSpell = 0
 		v.clearArmedCast()
 	}
@@ -673,23 +702,8 @@ func (v *Viewer) SelectedUnit() (uint32, bool) {
 	return v.unitWalk.primary(present).ID, true
 }
 
-// MapAutocast is the seam the autocast toggle leaves this package through:
-// the entity whose setting is being changed, and the spell it is being set
-// to — 0 for "clear it", which is the same "no spell" every id on this
-// seam already reads as.
-//
-// IT IS SET ON THE VIEWER DIRECTLY rather than threaded through MapLoader's
-// tuple, on SetSpellbook's own precedent immediately below ("a Viewer method
-// reached directly, not a ninth seam"). The reason is the same one: this is not
-// a gesture on the map and it produces no order — decide (command.go) never
-// sees it, and no press reaches it — so the tuple every map order travels
-// through would carry a value it never means on every other seam in it.
-//
-// A uint32 PAIR IS THE WHOLE PAYLOAD, MapStance's own reason: this package may
-// import the render tier and no other, so it must not be able to name a
-// simulation type. Both ids were minted on the far side and arrived in a
-// MapEntity and a SpellEntry, so this package still cannot CONSTRUCT one.
-type MapAutocast func(entity, spell uint32)
+// MapAutocast edits one caster's rule. Spell zero clears all marks.
+type MapAutocast func(entity, spell uint32, rule AutocastRule)
 
 // SetAutocastSink hands the viewer the seam above, replacing whatever it held.
 // A viewer never given one toggles nothing, which is every viewer cmd/mapview
@@ -697,16 +711,25 @@ type MapAutocast func(entity, spell uint32)
 // armAttack's own unexported-ness gives it no attack mode.
 func (v *Viewer) SetAutocastSink(fn MapAutocast) { v.autocastSink = fn }
 
-// toggleAutocast is the one assignment over the whole selection, by Ctrl+A
-// for the spell selected in the book and by a right click for the cell's own
-// (DIV-2949, DIV-7080). The casters are the selected living units the local
-// player owns that know spell. When any caster is not autocasting it, each is
-// set to it; otherwise each is cleared. With no spell it only clears, and only
-// when every unit that can cast is autocasting something. It sends the new
-// setting for each caster in selection order.
-func (v *Viewer) toggleAutocast(spell uint32) {
-	if v.autocastSink == nil {
-		return
+func (v *Viewer) autocastCasters(spell uint32) []BookAutocast {
+	if v.autocastSink == nil || spell != 0 && !v.bookOffers(spell) {
+		return nil
+	}
+	var marked map[uint32]bool
+	for _, entry := range v.spellbook {
+		if entry.ID == spell && entry.AutoRules != nil {
+			return entry.AutoRules
+		}
+		if spell == 0 && entry.AutoRules != nil {
+			if marked == nil {
+				marked = make(map[uint32]bool)
+			}
+			for _, c := range entry.AutoRules {
+				if c.Rule.Enabled {
+					marked[c.Owner] = true
+				}
+			}
+		}
 	}
 	var owned []MapEntity
 	for _, e := range presentSelected(v.sel, v.entities) {
@@ -714,25 +737,25 @@ func (v *Viewer) toggleAutocast(spell uint32) {
 			owned = append(owned, e)
 		}
 	}
-	if spell != 0 && !v.bookOffers(spell) {
-		return
-	}
-	var casters []MapEntity
 	if spell != 0 {
-		casters = bookCasters(owned, spell)
-	} else {
-		for _, e := range owned {
-			if e.CastCapable || !e.SpellStateKnown && e.MaxMana > 0 {
-				casters = append(casters, e)
+		owned = bookCasters(owned, spell)
+	}
+	var casters []BookAutocast
+	for _, e := range owned {
+		if spell != 0 || e.CastCapable || !e.SpellStateKnown && e.MaxMana > 0 {
+			enabled := e.AutoSpell != 0 && (spell == 0 || e.AutoSpell == spell)
+			if marked != nil {
+				enabled = marked[e.ID]
 			}
+			casters = append(casters, BookAutocast{Owner: e.ID, Rule: AutocastRule{Enabled: enabled}})
 		}
 	}
-	turnOn := false
-	for _, e := range casters {
-		if e.AutoSpell == 0 || spell != 0 && e.AutoSpell != spell {
-			turnOn = true
-		}
-	}
+	return casters
+}
+
+func (v *Viewer) toggleAutocast(spell uint32) {
+	casters := v.autocastCasters(spell)
+	turnOn := slices.ContainsFunc(casters, func(c BookAutocast) bool { return !c.Rule.Enabled })
 	if turnOn && spell == 0 {
 		v.refuseAutocast(v.words.Engine.Text("autocast.choose"))
 		return
@@ -741,12 +764,29 @@ func (v *Viewer) toggleAutocast(spell uint32) {
 		v.RefuseManualAutocast()
 		return
 	}
-	next := spell
-	if !turnOn {
-		next = 0
+	if spell == 0 && slices.ContainsFunc(v.spellbook, func(e SpellEntry) bool { return e.AutoRules != nil }) {
+		for _, caster := range casters {
+			v.disableAutocasts(caster.Owner)
+		}
+		return
 	}
-	for _, e := range casters {
-		v.autocastSink(e.ID, next)
+	for _, c := range casters {
+		c.Rule.Enabled = turnOn
+		v.autocastSink(c.Owner, spell, c.Rule)
+		if turnOn && c.Inherit && v.tacticSink != nil {
+			v.tacticSink(c.Owner, spell, spellPriority, 1)
+		}
+	}
+}
+
+func (v *Viewer) disableAutocasts(owner uint32) {
+	for _, entry := range v.spellbook {
+		for _, c := range entry.AutoRules {
+			if c.Owner == owner && c.Rule.Enabled {
+				c.Rule.Enabled = false
+				v.autocastSink(owner, entry.ID, c.Rule)
+			}
+		}
 	}
 }
 
@@ -793,9 +833,14 @@ func (v *Viewer) bookOffers(spell uint32) bool {
 // supplies the spell directly: the right click does not also select a
 // one-shot manual cast, and it never mutates the displayed book before
 // the next simulation push.
-func (v *Viewer) toggleAutocastAt(index int) {
+func (v *Viewer) toggleAutocastAt(index int, reset bool) {
 	if index < 0 || index >= len(v.spellbook) || v.spellbook[index].ID == 0 {
 		return
 	}
-	v.toggleAutocast(v.spellbook[index].ID)
+	entry := v.spellbook[index]
+	if reset && len(entry.AutoRules) != 0 {
+		v.editAutocast(entry, autoReset, false)
+		return
+	}
+	v.toggleAutocast(entry.ID)
 }

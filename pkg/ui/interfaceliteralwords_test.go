@@ -23,12 +23,12 @@ func TestInterfaceLiteralsReadInTheInstallsLanguage(t *testing.T) {
 	v.words.Engine = words.For("russian")
 	v.engineText = nil
 	for _, id := range []string{"gold.title", "save.cancel"} {
-		if got := v.goldWord(id); !cyrillicWord.MatchString(got) {
+		if got := v.word(id); !cyrillicWord.MatchString(got) {
 			t.Errorf("the gold dialog word %s reads %q in Russian", id, got)
 		}
 	}
 	v.words.Engine = words.For("english")
-	if got := v.goldWord("gold.title"); got != "Drop gold" {
+	if got := v.word("gold.title"); got != "Drop gold" {
 		t.Errorf("the English gold title reads %q", got)
 	}
 

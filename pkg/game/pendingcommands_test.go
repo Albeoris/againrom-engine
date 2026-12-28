@@ -39,6 +39,106 @@ func TestPendingCommandsSAVKeepsOrderedSource(t *testing.T) {
 	}
 }
 
+func TestAutoSpellsSAVKeepsPendingEditsAndActiveThreat(t *testing.T) {
+	f := castOrderFront(t)
+	f.live.world.SetRules(f.live.world.Rules().WithPartyTactics())
+	a := f.live.world.Actions()
+	a.Actors[1].SpellThreat = [4]uint8{sim.SpellThreatTicks, 0, 0, 1}
+	a.Actors[0].CastHistory = sim.AutoCastHistory{Serial: 3, Tried: 1 << 3, LastTarget: 2, LastSpell: 3, Reason: sim.CastCrowd, Estimate: 40}
+	a.Actors[0].CastHistory.Order[0] = 3
+	if err := f.live.world.RestoreActions(a, nil); err != nil {
+		t.Fatal(err)
+	}
+	var want sim.AutoSpellSettings
+	want[2] = sim.AutoSpellRule{Enabled: true, Priority: 4, Reserve: 55, Percent: true}
+	want[5] = sim.AutoSpellRule{Enabled: true, Priority: 1, EmergencyHP: 45}
+	f.live.pending = []sim.Command{
+		sim.ConfigureAutocast(1, 3, want[2]), sim.ConfigureAutocast(1, 6, want[5]),
+		sim.ConfigureTactic(1, 0, 1, sim.TargetStrongest), sim.ConfigureTactic(1, 3, 4, 3),
+		sim.ConfigureTactic(1, 0, 12, 1), sim.ConfigureTactic(1, 0, 13, 31),
+	}
+	raw, _, _ := saveCurrentEffect(t, f)
+	cold := openCurrentEffectSave(t, f, raw)
+	cold.live.world.SetRules(cold.live.world.Rules().WithPartyTactics())
+	assertCurrentWorldEqual(t, f.live.world, cold.live.world, "automatic spells on pause")
+	if !slices.Equal(f.live.pending, cold.live.pending) {
+		t.Fatal("automatic spell edits changed on cold LOAD")
+	}
+	pendingResumeStep(f.live)
+	pendingResumeStep(cold.live)
+	assertCurrentWorldEqual(t, f.live.world, cold.live.world, "automatic spells on resume")
+	if e, _ := cold.live.world.Entity(1); e.AutoSpells != want || e.AutoSpell != 6 || e.Tactics.Mage.Target != sim.TargetStrongest || e.Tactics.Mage.BalancedLoss != 1 || e.Tactics.Mage.TrainingLoss != 31 || e.Tactics.Spells[2].MinTargets != 3 {
+		t.Fatalf("edits were lost at resume: %d %+v", e.AutoSpell, e.AutoSpells)
+	}
+	raw, _, _ = saveCurrentEffect(t, cold)
+	resumed := openCurrentEffectSave(t, cold, raw)
+	resumed.live.world.SetRules(resumed.live.world.Rules().WithPartyTactics())
+	assertCurrentWorldEqual(t, cold.live.world, resumed.live.world, "applied automatic spells")
+}
+
+func TestTacticsPreviewAcrossTurnPackets(t *testing.T) {
+	mw := castOrderFront(t).live
+	mw.world.SetRules(mw.world.Rules().WithPartyTactics())
+	e, _ := mw.entity(1)
+	packet := TurnPacket{Commands: []sim.Command{
+		sim.ConfigureTactic(1, 0, 1, sim.TargetThreatMages), sim.ConfigureTactic(1, 0, 13, 101),
+		sim.ConfigureTactic(1, 3, 4, 4),
+	}}
+	raw, err := encodeNetFrame(packet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := readNetFrame(bytes.NewReader(raw))
+	if err != nil || !slices.Equal(got.Commands, packet.Commands) {
+		t.Fatal("network frame changed tactical edits", err)
+	}
+	mw.lockstep = &turnSchedule{localSlot: 1, nextTurn: 4, packets: map[uint64]map[uint32]TurnPacket{4: {1: got}}}
+	mw.lockstep.unsent.Commands = []sim.Command{sim.ConfigureTactic(1, 0, 2, sim.StyleEconomy)}
+	mw.pending = []sim.Command{sim.ConfigureTactic(1, 3, 4, 3)}
+	if shown := mw.autocastShown(e); shown.Tactics.Mage.Target != sim.TargetThreatMages || shown.Tactics.Mage.TrainingLoss != 101 || shown.Tactics.Mage.Style != sim.StyleEconomy || shown.Tactics.Spells[2].MinTargets != 3 {
+		t.Fatal("pending, unsent or in-flight options missing")
+	}
+	mw.pendingIgnored = []bool{true}
+	if shown := mw.autocastShown(e); shown.Tactics.Spells[2].MinTargets != 4 {
+		t.Fatal("ignored edit hid the last network value")
+	}
+	mw.lockstep.entering, mw.lockstep.enterTurn, mw.lockstep.nextTurn = 1, 4, 3
+	if shown := mw.autocastShown(e); shown.Tactics.Spells[2].MinTargets != 4 {
+		t.Fatal("joining player lost the preview until the first local packet took effect")
+	}
+}
+
+func TestTacticsPreviewWhileLockstepProjectsTheBook(t *testing.T) {
+	mw := castOrderFront(t).live
+	mw.world.SetRules(mw.world.Rules().WithPartyTactics())
+	humans := []uint32{mw.localSlot}
+	bus := NewLoopbackTransport(humans)
+	s, err := newTurnSchedule(mw.localSlot, humans, bus.Endpoint(mw.localSlot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mw.bindLockstep(s)
+	mw.configureAutocast(1, 3, ui.AutocastRule{Enabled: true, Priority: 4})
+	mw.configureTactic(1, 3, 4, 3)
+	var projections int
+	mw.mission.buildings.stepped = func(mw *mapWorld) {
+		projections++
+		caster, _ := mw.entity(1)
+		if shown := mw.autocastShown(caster); !shown.AutoSpellEnabled(3) || shown.Tactics.Spells[2].MinTargets != 3 {
+			t.Fatal("local book edits disappeared between draining the queue and sending the packet")
+		}
+	}
+	for turn := 0; turn <= LockstepCommandDelay; turn++ {
+		if ticks, _ := mw.tryLockstepTurn(); ticks == 0 {
+			t.Fatal("no loopback turn")
+		}
+		e, _ := mw.entity(1)
+		if projections == 0 || e.AutoSpellEnabled(3) != (turn == LockstepCommandDelay) || mw.commanded[1] {
+			t.Fatalf("autocast changed the wrong turn or took over a scripted unit on turn %d", turn)
+		}
+	}
+}
+
 // Every save holds the orders given in a pause (DIV-2176); a waiting command of
 // an open page does not refuse it.
 func TestAnOrderGivenInAPauseLastsThroughSaveAndLoad(t *testing.T) {

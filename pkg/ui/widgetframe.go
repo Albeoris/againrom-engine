@@ -340,6 +340,11 @@ func (t frameTile) bounds(pic *image.RGBA) image.Rectangle {
 	return r
 }
 
+func (art *DialogFrame) fits(body image.Rectangle) bool {
+	corner := art.Pieces[1].Bounds().Size()
+	return body.Dx() >= 2*corner.X && body.Dy() >= 2*corner.Y
+}
+
 // frameTiles is the tiling for a body (DLG-PANEL-035, MENU-127): four
 // corners, the top and bottom edges in whole tiles of pieces 2 and 7, the
 // left and right edges in whole tiles of pieces 4 and 5, and the fill in
@@ -348,11 +353,11 @@ func (t frameTile) bounds(pic *image.RGBA) image.Rectangle {
 // clipped short of the far corner. A body smaller than two corners has
 // none.
 func frameTiles(art *DialogFrame, body image.Rectangle, cover bool) []frameTile {
-	size := func(i int) image.Point { return art.Pieces[i].Bounds().Size() }
-	corner := size(1)
-	if body.Dx() < 2*corner.X || body.Dy() < 2*corner.Y {
+	if !art.fits(body) {
 		return nil
 	}
+	size := func(i int) image.Point { return art.Pieces[i].Bounds().Size() }
+	corner := size(1)
 	l, t, r, b := body.Min.X, body.Min.Y, body.Max.X, body.Max.Y
 	spanX, spanY := body.Dx()-2*corner.X, body.Dy()-2*corner.Y
 	nx, ny := spanX/size(2).X, spanY/size(4).Y

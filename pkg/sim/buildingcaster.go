@@ -115,11 +115,8 @@ func (w *World) buildingCasterAct(c BuildingCaster) (scriptCast, bool) {
 	}
 	game := w.game.buildingCasters
 	var picks []int
-	centre := cell{int32(c.X), int32(c.Y)}
 	for i := range w.entities {
-		e := &w.entities[i]
-		if e.OffMap || !untornActor(e) || centre.chebyshevTo(cellOf(e)) > int64(c.Reach) ||
-			w.relations.Hostile(c.Owner, e.Owner) == rule.Defensive || w.invisible(i) {
+		if !w.buildingCastTarget(c, rule, i) {
 			continue
 		}
 		picks = append(picks, i)
@@ -139,6 +136,13 @@ func (w *World) buildingCasterAct(c BuildingCaster) (scriptCast, bool) {
 	// is paid and the cast request's script row is the one it meets.
 	return scriptCast{FromX: c.X, FromY: c.Y, Spell: c.Spell, Power: w.mapCastPower(c.Power, c.Capped),
 		Target: target, AtUnit: true, Announced: game.announced}, true
+}
+
+func (w *World) buildingCastTarget(c BuildingCaster, rule SpellRule, i int) bool {
+	e := &w.entities[i]
+	centre := cell{int32(c.X), int32(c.Y)}
+	return !e.OffMap && untornActor(e) && centre.chebyshevTo(cellOf(e)) <= int64(c.Reach) &&
+		w.relations.Hostile(c.Owner, e.Owner) != rule.Defensive && !w.invisible(i)
 }
 
 // removeBuildingCastersOn removes every caster whose location cell word is the

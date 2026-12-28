@@ -121,7 +121,7 @@ func (p *collectSearch) choices(w *World, s *routeScratch, i, n int, reserved ma
 		s.next = slices.Grow(s.next, s.cells)
 		parent = s.next[:s.cells]
 	}
-	w.floodCosts(s, i, unitRelation, window{centre: start, half: half}, start, parent, func(item costItem) bool {
+	visit := func(item costItem) bool {
 		p.visited++
 		at := item.c
 		if sight.holds(at.x, at.y) && candidate(at) {
@@ -138,7 +138,8 @@ func (p *collectSearch) choices(w *World, s *routeScratch, i, n int, reserved ma
 			}
 		}
 		return false
-	})
+	}
+	w.floodCosts(s, i, unitRelation, window{centre: start, half: half}, start, costSearch{parent: parent, visit: visit})
 	if n == 1 && len(choices) > 0 && choices[0].at != preferred {
 		at, ok := w.preferredSack(start, r, func(at cell) bool {
 			k, inside := w.cellIndex(at.x, at.y)

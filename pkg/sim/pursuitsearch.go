@@ -91,6 +91,9 @@ func (w *World) pursue(s *routeScratch, i int, entry pursuitEntry, heldFirstCall
 		return
 	}
 
+	if w.rules.ClearPath() && !entry.cast && (s.hasFallen || w.mode == ModeOptimised) && w.pursueThroughBodies(s, i, entry.target, heldFirstCall) {
+		return
+	}
 	route := w.routes[i]
 	goal := cell{x: p.EndX, y: p.EndY}
 	goalAt, aimsAtEnd := routeEndGoal(w.pathFinding(), route, cell{x: e.X, y: e.Y})

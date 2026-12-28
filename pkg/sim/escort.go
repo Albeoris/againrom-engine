@@ -40,6 +40,14 @@ func (w *World) armDefend(i int) {
 	if w.standDownTerminalEscort(i, ti) {
 		return
 	}
+	if w.escortAid(i, ti) {
+		e := &w.entities[i]
+		if e.HasTarget && !e.HasAttackTarget {
+			w.clearOrder(i)
+		}
+		e.EscortOrder = escortOrderNone
+		return
+	}
 	// A started step away is walked out.
 	if e := w.entities[i]; e.HasTarget && !e.HasAttackTarget && e.EscortOrder == escortOrderNone {
 		return
@@ -60,9 +68,28 @@ func (w *World) armDefend(i int) {
 	if w.entities[i].HasAttackTarget && !w.idledPick(i) {
 		return
 	}
-	if dist < escortCrowd {
+	if dist < w.escortSpacing(i) {
 		w.escortStepAway(i, ti, stop)
 	}
+}
+
+func (w *World) escortAid(i, ti int) bool {
+	e, t := &w.entities[i], &w.entities[ti]
+	if !w.defendingCaster(i) || e.hasQueuedOrder() || w.preserveHiding(i) {
+		return false
+	}
+	id := w.healSpell()
+	r := e.AutoSpells.rule(id)
+	if !r.Enabled || !r.urgentHeal(t) || t.HealthRegenPeriod == 0 {
+		return false
+	}
+	rule, ok := w.bookSpell(*e, uint32(id))
+	if !ok || !rule.Restorative || !r.affords(e, rule) || !spellTargetable(*t, rule) || w.autoSpellCovered(e, t.ID, rule) {
+		return false
+	}
+	reach := w.castReachOf(*e, rule)
+	return w.withinCastReach(e, t, reach, reachChoice) || e.Tactics.Mage.Position != PositionStationary &&
+		cellOf(e).chebyshevTo(cellOf(t)) <= int64(e.EscortRange)
 }
 
 func (w *World) armFollow(i int) {
@@ -80,11 +107,19 @@ func (w *World) armFollow(i int) {
 		w.escortClose(i, ti)
 		return
 	}
-	if dist >= escortCrowd {
+	if dist >= w.escortSpacing(i) {
 		w.acquireStanding(i)
 		return
 	}
 	w.escortStepAway(i, ti, stop)
+}
+
+func (w *World) escortSpacing(i int) int64 {
+	e := &w.entities[i]
+	if w.rules.PartyTactics() && e.Tactics.Mage.EscortDistance != 0 && w.playerControlledUnit(*e) {
+		return int64(e.EscortRange)
+	}
+	return escortCrowd
 }
 
 const escortCrowd = 2
@@ -100,7 +135,7 @@ const (
 // to a charge out of reach or sight (AI-1316, AI-965, AI-968).
 func (w *World) escortHeal(i, ti int) bool {
 	e, target := w.entities[i], w.entities[ti]
-	if !e.Book.WirePresent(e.KnownSpells) || w.computerHealRefuses(e, target) {
+	if !e.Book.WirePresent(e.KnownSpells) || w.computerHealRefuses(e, target) || w.preserveHiding(i) {
 		return false
 	}
 	floor := w.manaFloor(e)
@@ -109,7 +144,7 @@ func (w *World) escortHeal(i, ti int) bool {
 	}
 	heal := uint32(w.healSpell())
 	rule, ok := w.bookSpell(e, heal)
-	if !ok || !rule.Restorative || !manaWordCovers(e.Mana, rule.ManaCost) {
+	if !ok || !rule.Restorative || !w.inheritsAutoSpell(i, rule.ID) || !manaWordCovers(e.Mana, rule.ManaCost) {
 		return false
 	}
 	r := castRequest{issuer: castAuto, caster: i, spell: heal, aim: castAim{target: target.ID}}
@@ -121,23 +156,24 @@ func (w *World) escortHeal(i, ti int) bool {
 	w.clearOrder(i)
 	w.entities[i].clearAttackBetweenCycles()
 	if !approaches {
-		return w.beginBookCast(i, r.aim, heal, false)
+		if !w.rules.PartyTactics() {
+			return w.beginBookCast(i, r.aim, heal, false)
+		}
+		return w.startUnbidden(i, Cast(e.ID, target.ID, SpellID(heal)), w.castOrder)
 	}
 	if w.entities[i].HasAttackTarget {
 		// A loaded strike ends first; the next pass asks again.
 		return true
 	}
 	w.dropCastApproach(i)
-	c := bookCast{Caster: e.ID, Target: target.ID, Spell: uint16(heal), X: target.X, Y: target.Y, Retained: true}
+	c := bookCast{Caster: e.ID, Target: target.ID, Spell: uint16(heal), X: target.X, Y: target.Y, Retained: true, Unbidden: w.rules.PartyTactics() && w.playerControlledSlot(e.Owner)}
 	return w.armCastApproach(i, &c, target.ID, false) && w.queueBookCast(c)
 }
 
-// escortHeals reports that cast c of actor e is escortHeal's own: Heal at the
-// charge it defends. Its approach and its start leave the defend order
-// standing (AI-1259, AI-1316).
+// The player can also order Heal on the charge while keeping Defend.
 func (w *World) escortHeals(e Entity, c bookCast) bool {
 	return e.ActorState == actorStateDefend && e.HasEscortTarget && !c.AtCell &&
-		c.Target == e.EscortTarget && c.Spell == w.healSpell()
+		c.Target == e.EscortTarget && c.Spell == w.healSpell() && (!w.rules.PartyTactics() || c.Unbidden || !w.playerControlledSlot(e.Owner))
 }
 
 // AI-ORDER-039, AI-TURN-104, AI-RETAL-056, AI-395, AI-417
@@ -317,9 +353,21 @@ func (w *World) escortStepAway(i, ti int, stop int64) {
 	if defends {
 		stop = int64(e.EscortRange)
 	}
+	custom := w.rules.PartyTactics() && e.Tactics.Mage.EscortDistance != 0 && w.playerControlledUnit(e)
+	if custom {
+		stop -= cellOf(&e).chebyshevTo(cellOf(&t))
+	}
 	px, py := w.escortStepPoint(e, t, stop)
 	targetX := clampPlayable(px>>8, int64(w.bounds.Width))
 	targetY := clampPlayable(py>>8, int64(w.bounds.Height))
+	if custom {
+		search := positionSearch{charge: &t, spacing: int64(e.EscortRange), ideal: cell{targetX, targetY}}
+		next := search.search(w.castView(i, sightRings), int32(e.EscortRange)+1)
+		if !next.ok {
+			return
+		}
+		targetX, targetY = next.at.x, next.at.y
+	}
 	w.cancelTurnForTargetChange(i, targetX, targetY)
 	w.clearOrder(i)
 	self := &w.entities[i]

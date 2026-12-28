@@ -203,8 +203,14 @@ func (p currentPartyMember) restoreFromState(state *currentPartyState, t *maploa
 		return mapload.PartyMember{}, fmt.Errorf("current member has incomplete base or weapon policy")
 	}
 	out := p.restore()
+	if !out.WeaponSets.Valid() {
+		return mapload.PartyMember{}, fmt.Errorf("current party has invalid weapon sets")
+	}
 	if !out.WeaponPractice.Valid() {
 		return mapload.PartyMember{}, fmt.Errorf("current party has invalid weapon practice")
+	}
+	if !out.AutoSpells.ValidFor(out.AutoSpell) || !out.Tactics.Valid() {
+		return mapload.PartyMember{}, fmt.Errorf("current party has invalid automatic spells")
 	}
 	if p.ordinary == nil {
 		if p.Policy != nil {

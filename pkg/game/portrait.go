@@ -29,6 +29,10 @@ func addFigureBackground(src entrySource, figure *image.RGBA, fig figureID) *ima
 	if figure == nil || src == nil {
 		return figure
 	}
+	if fig.Reserve != 0 && !fig.Dir.Mage() {
+		icon, _ := loadItemIcon(src, graphicsPrefix+data.ItemIconPath(fig.Reserve))
+		figure = backWeapon(figure, icon, fig.Dir.Female())
+	}
 	if fig.Hero && !fig.Dir.Mage() {
 		path := "interface/heroback/backm.256"
 		if fig.Dir.Female() {

@@ -539,6 +539,7 @@ func (v *Viewer) weaponHeld(slot int) bool {
 // not mistaken for an unchanged subject.
 func (v *Viewer) SetInventorySubject(s InventorySubject) {
 	if v.invHasSubject && (s.NoPack || v.invSubject.ID != s.ID) {
+		v.weapons.close()
 		// A drag belongs to the pack or doll it started in, so it ends here:
 		// the held item goes to that pack's first shown cell (ITEM-366,
 		// R2-ENGINE-5743). invGrab stays and swallows the button's release.
@@ -966,7 +967,7 @@ func (v *Viewer) inventoryCaptures(x, y int) bool {
 
 func (v *Viewer) groundSurfaceCaptures(x, y int) bool {
 	return v.inventoryCaptures(x, y) || v.commandPanelCaptures(x, y) ||
-		v.spellbookCaptures(x, y) || v.minimapCaptures(x, y) || v.panelCaptures(x, y) || v.modButtonCaptures(x, y)
+		v.spellbookCaptures(x, y) || v.autocastPanel().contains(image.Pt(x, y)) || v.minimapCaptures(x, y) || v.panelCaptures(x, y) || v.weaponPanelCaptures(image.Pt(x, y)) || v.modButtonCaptures(x, y)
 }
 
 func (v *Viewer) inventoryPairTarget(x, y int) int {

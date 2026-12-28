@@ -209,8 +209,6 @@ func (w *World) beginManualCast(i int, c Command, installed bool) bool {
 	case castStepStrikeWaits:
 		return w.castAfterStrike(i, c)
 	case castStepBegins:
-		// The cast ends every order before it, an attack too: the unit stands, and
-		// its group pass picks the nearest enemy in reach (AI-1853, R2-ENGINE-5935).
 		w.clearActorCast(i)
 		w.clearOrder(i)
 		w.invalidateActorMotion(c.Entity, "manual cast supersedes original movement")
@@ -222,10 +220,7 @@ func (w *World) beginManualCast(i int, c Command, installed bool) bool {
 		e.clearStride()
 		e.clearTurn()
 		e.clearGroupSpeed()
-		w.commandGroup([]int{i}, orderNone, cell{})
-		w.acquireInPlace(i)
-		w.syncSavedActorCommand(i)
-		w.syncSavedPost(i)
+		w.castStance(i)
 		return w.beginBookCast(i, r.aim, r.spell, false)
 	}
 	return false
@@ -248,11 +243,25 @@ func (w *World) castAfterStrike(i int, c Command) bool {
 	w.clearOrder(i)
 	e.clearPendingAttack()
 	e.PendingOrder = pendingCast(c)
+	w.castStance(i)
+	return true
+}
+
+func (w *World) defendingCaster(i int) bool {
+	e := &w.entities[i]
+	return w.rules.PartyTactics() && e.ActorState == actorStateDefend && e.HasEscortTarget && w.playerControlledSlot(e.Owner)
+}
+
+// A cast interrupts the current action. A player's Defend remains in
+// force until another order replaces it.
+func (w *World) castStance(i int) {
+	if w.defendingCaster(i) {
+		return
+	}
 	w.commandGroup([]int{i}, orderNone, cell{})
 	w.acquireInPlace(i)
 	w.syncSavedActorCommand(i)
 	w.syncSavedPost(i)
-	return true
 }
 
 // castOrder starts the cast an order names once no step and no strike stands
@@ -391,16 +400,11 @@ func (w *World) approachWalksOn(i int, refusal string) bool {
 	return isRangeRefusal(refusal) || isSightRefusal(refusal) && !w.castApproachPursues(w.entities[i])
 }
 
-// standCaster ends the walk of the caster of c and leaves it standing in
-// place, as the cast install stands the member (MAGIC-340). A defender
-// healing its charge goes on defending it.
+// standCaster ends the walk into range (MAGIC-340).
 func (w *World) standCaster(i int, c bookCast) {
 	w.clearOrder(i)
 	if w.escortHeals(w.entities[i], c) {
 		return
 	}
-	w.commandGroup([]int{i}, orderNone, cell{})
-	w.acquireInPlace(i)
-	w.syncSavedActorCommand(i)
-	w.syncSavedPost(i)
+	w.castStance(i)
 }

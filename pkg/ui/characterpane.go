@@ -303,7 +303,8 @@ type CharacterPaneCornerArt struct {
 	BackpackOpen, BackpackClosed image.Image
 	// BookOpened and BookClosed are rect B's pair, selected by whether the
 	// spellbook is on screen.
-	BookOpened, BookClosed image.Image
+	BookOpened, BookClosed     image.Image
+	WeaponsOpen, WeaponsClosed image.Image
 	// HumanMode and TextMode are rect C's pair, selected by the pane's own
 	// presentation mode. `L11935`..`L13189` reads `this+0x70` and takes
 	// HumanMode when it is NON-ZERO, TextMode when it is zero; the same
@@ -329,23 +330,28 @@ type CharacterPaneCornerArt struct {
 // child and for rect C is the doll. The selection has the same shape in all
 // three places: load the first global, test it, and skip the second load when
 // it is set.
-func characterPaneCornerPicture(a *CharacterPaneCornerArt, c CharacterPaneCorner, packOpen, bookOpen, figureMode bool) (image.Image, bool) {
+func (v *TownCharacterView) characterPaneCornerPicture(c CharacterPaneCorner) (image.Image, bool) {
+	a := v.CornerArt
 	if a == nil {
 		return nil, false
 	}
 	switch c {
 	case CharacterPaneBackpack:
-		if packOpen {
+		if v.PackOpen {
 			return a.BackpackOpen, true
 		}
 		return a.BackpackClosed, false
 	case CharacterPaneBook:
-		if bookOpen {
-			return a.BookOpened, true
+		open, closed := a.BookOpened, a.BookClosed
+		if v.WeaponSets {
+			open, closed = a.WeaponsOpen, a.WeaponsClosed
 		}
-		return a.BookClosed, false
+		if v.BookOpen {
+			return open, true
+		}
+		return closed, false
 	case CharacterPaneMode:
-		if figureMode {
+		if !v.Statistics {
 			return a.HumanMode, true
 		}
 		return a.TextMode, false

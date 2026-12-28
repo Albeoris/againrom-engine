@@ -64,6 +64,12 @@ func (v *Viewer) toggleHudPanel(p hudPanel) {
 		v.finishMarquee(v.dragX, v.dragY)
 	}
 	v.hudHidden[p] = !v.hudHidden[p]
+	if p == hudPanelBook && v.hudHidden[p] {
+		v.closeAutocast()
+	}
+	if p == hudPanelDoll && v.hudHidden[p] {
+		v.weapons.close()
+	}
 	v.syncMapViewport()
 	// The original plays ibook after each child-2/3 add or remove. Pack and
 	// book are those two children; doll and worn are not (VIDEO-SFX-016).
@@ -82,6 +88,9 @@ func (v *Viewer) hudToggleBar() (image.Rectangle, bool) {
 // the viewer's own default.
 func (v *Viewer) SetSpellBookShown(shown bool) {
 	v.hudHidden[hudPanelBook] = !shown
+	if !shown {
+		v.closeAutocast()
+	}
 	v.syncMapViewport()
 }
 

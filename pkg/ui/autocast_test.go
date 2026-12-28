@@ -45,7 +45,10 @@ func acApp(t *testing.T, book []SpellEntry) (*App, *[][2]uint32) {
 	v.sel = selection{sbUnitID}
 	v.SetSpellbook(sbUnitID, book)
 	var sent [][2]uint32
-	v.SetAutocastSink(func(entity, spell uint32) {
+	v.SetAutocastSink(func(entity, spell uint32, rule AutocastRule) {
+		if !rule.Enabled {
+			spell = 0
+		}
 		sent = append(sent, [2]uint32{entity, spell})
 	})
 	return a, &sent
@@ -469,7 +472,10 @@ func pausedAutocastApp(t *testing.T, tellViewer bool) (*App, map[uint32]uint32, 
 		v.SetSpellbook(sbUnitID, book)
 	}
 	frame()
-	v.SetAutocastSink(func(entity, spell uint32) {
+	v.SetAutocastSink(func(entity, spell uint32, rule AutocastRule) {
+		if !rule.Enabled {
+			spell = 0
+		}
 		shown[entity] = spell
 		if tellViewer {
 			v.SetEntityAutocast(entity, spell)

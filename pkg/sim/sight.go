@@ -602,6 +602,7 @@ const (
 	perceiveCast
 	perceiveContinue
 	perceiveGroup
+	perceiveDetection
 )
 
 // perception is one question to the target perception query. A cell target
@@ -615,7 +616,7 @@ type perception struct {
 	owner    uint32
 	byOwner  bool
 	target   int
-	at       cell
+	from, at cell
 	atCell   bool
 	// detect is how the group purpose measures a member's detector radius.
 	detect detectMeasure
@@ -639,6 +640,7 @@ var detectMeasures = [...]func(w *World, m, t int) bool{
 // perceptionRow is a purpose's rule. Terrain sight is the first half, an
 // active Invisibility the second; an actor always sees itself.
 type perceptionRow struct {
+	projected    bool
 	noTargetSeen bool // the answer for a target index outside the World
 	onlyHidden   bool // continue: only an invisible target can be dropped
 	alliedSight  bool // cast: own or allied target needs terrain only (DIV-3996)
@@ -646,10 +648,11 @@ type perceptionRow struct {
 }
 
 var perceptionRows = [...]perceptionRow{
-	perceiveAttack:   {},
-	perceiveCast:     {alliedSight: true},
-	perceiveContinue: {noTargetSeen: true, onlyHidden: true},
-	perceiveGroup:    {noTargetSeen: true, group: true},
+	perceiveAttack:    {},
+	perceiveCast:      {alliedSight: true},
+	perceiveContinue:  {noTargetSeen: true, onlyHidden: true},
+	perceiveGroup:     {noTargetSeen: true, group: true},
+	perceiveDetection: {projected: true},
 }
 
 // observerSet is observers asked as one: the members, the union of their
@@ -680,6 +683,9 @@ func (w *World) observersOf(owner uint32, admits func(j int, e *Entity) bool) ob
 // perceives is the one target perception query.
 func (w *World) perceives(q perception) bool {
 	row := perceptionRows[q.purpose]
+	if row.projected {
+		return q.observer >= 0 && q.observer < len(w.entities) && w.entities[q.observer].detectsFrom(q.from, q.at)
+	}
 	if q.atCell {
 		return w.sightShows(w.observersStamp(q), q.at)
 	}
@@ -777,7 +783,11 @@ func (w *World) invisible(t int) bool {
 
 // detectsInvisible is the actor's own whole-cell detector radius test.
 func (w *World) detectsInvisible(i int, at cell) bool {
-	return cellOf(&w.entities[i]).chebyshevTo(at) <= int64(w.entities[i].SeeInvisible)
+	return w.entities[i].detectsFrom(cellOf(&w.entities[i]), at)
+}
+
+func (e *Entity) detectsFrom(from, at cell) bool {
+	return from.chebyshevTo(at) <= int64(e.SeeInvisible)
 }
 
 func (w *World) actorSees(i int, at cell) bool {

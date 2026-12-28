@@ -309,6 +309,9 @@ func (w *World) newSavedCommandGroup(members []int, row groupOrder, v groupValue
 // R2-ENGINE-6148).
 func (w *World) resetCommandOrder(i int, order uint8, ordered cell) {
 	e := &w.entities[i]
+	if c := w.chargingEscape(i); c != nil {
+		c.OrderChanged = true
+	}
 	e.clearPatrol()
 	w.clearEscort(i)
 	if order == orderStandGround || e.ActorState == actorStateSupport {
@@ -320,6 +323,8 @@ func (w *World) resetCommandOrder(i int, order uint8, ordered cell) {
 	o.State, o.Patrol = uint32(e.ActorState), nil
 	if e.Alive() && (order == orderMove || order == orderSwarm2) {
 		o.State = 1 // The Move and Swarm setters store it (AI-648).
+		// A previous search cannot complete a new order while the body is busy.
+		w.clearClaimArrival(i)
 	}
 	o.authorNative()
 	binary.LittleEndian.PutUint32(o.Raw[0x50:], 0)

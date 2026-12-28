@@ -49,6 +49,9 @@ var secondGameSpareMageTypes = []int32{99, 100}
 // a hand-held weapon, and a mage attacks with a staff (owner, DIV-4830,
 // DIV-4831). A player's order does not ask it.
 func (w *World) autoCastArmAdmits(arm uint16, target Entity) bool {
+	if arm == hidingArm && w.rules.PartyTactics() && (w.holdsOrderedVictim(target) || w.holdsOrderedStructure(target)) {
+		return false
+	}
 	return !spellArmOf(arm).sparesMages || !w.sparedMage(target)
 }
 
