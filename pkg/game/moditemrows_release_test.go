@@ -2,7 +2,6 @@ package game
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -170,7 +169,7 @@ func rewield(t *testing.T, f *FrontEnd, code uint16) {
 // allows the common bone pike, a pair the shipped mask lacks and the install
 // has no picture of. The pair joins the candidate pool, rolls in the town
 // shop, shows the mod's picture and name, is bought and worn, and survives a
-// SAVE and cold LOAD under the mod; a LOAD without the mod refuses.
+// SAVE and cold LOAD while the mod remains active.
 func TestReleaseModMaterialAllowedPairRollsShowsAndIsWorn(t *testing.T) {
 	firstgame.SkipOnSecondGame(t)
 	plain := releaseFront(t)
@@ -215,8 +214,12 @@ func TestReleaseModMaterialAllowedPairRollsShowsAndIsWorn(t *testing.T) {
 		t.Fatalf("after the LOAD the hero holds %#x", worn[0])
 	}
 	rewield(t, g, code)
-	if _, err := modRowsReload(t, raw, false); err == nil || !errors.Is(err, ErrModMark) || !strings.Contains(err.Error(), bonePikeMod) {
-		t.Fatalf("a LOAD without the mod: %v", err)
+	without, err := modRowsReload(t, raw, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worn, _ := currentTownMember(t, without, "hero"); worn[0] != code || slices.Contains(weaponPoolCodes(without.Table), data.ItemCode(code)) {
+		t.Fatalf("the saved pike %#x should stay equipped and leave the shop pool", worn[0])
 	}
 }
 
@@ -445,8 +448,7 @@ func reachStrike(t *testing.T, mw *mapWorld, hero sim.EntityID, cells int32) (ti
 // the stated damage and reach; he strikes a person three cells away without
 // stepping, which the Pike hero cannot. A mission SAVE with the glaive held,
 // a cold LOAD under the mod and the next strike keep the row; the SAV holds
-// the Pike as the stand-in and the mark the glaive; a LOAD without the mod
-// refuses.
+// the Pike as the stand-in and the mark the glaive.
 func TestReleaseModWeaponRowStrikesAtItsRangeAndSavesInAMission(t *testing.T) {
 	firstgame.SkipOnSecondGame(t)
 	plain := releaseFront(t)
@@ -545,10 +547,9 @@ func TestReleaseModWeaponRowStrikesAtItsRangeAndSavesInAMission(t *testing.T) {
 		t.Fatalf("the next blow after the LOAD: moved %v, %d hit points", moved, lost)
 	}
 
-	p := releaseFront(t)
-	_, _, pload := p.SaveSeams(store, OriginalStore{}, nil)
-	if _, _, err := pload(localOriginalSaveToken(name)); err == nil || !errors.Is(err, ErrModMark) || !strings.Contains(err.Error(), warGlaiveMod) {
-		t.Fatalf("a LOAD without the mod: %v", err)
+	p, id := coldMission(t, raw)
+	if worn, _ := p.live.world.EquippedItems(id); worn[0].Code == g.code {
+		t.Fatalf("unavailable weapon %#x remained equipped", g.code)
 	}
 }
 
@@ -571,8 +572,12 @@ func TestReleaseModWeaponRowIsSoldWornAndSavedInTheTown(t *testing.T) {
 		t.Fatalf("after the LOAD the hero holds %#x", worn[0])
 	}
 	rewield(t, h, g.code)
-	if _, err := modRowsReload(t, raw, false); err == nil || !errors.Is(err, ErrModMark) || !strings.Contains(err.Error(), warGlaiveMod) {
-		t.Fatalf("a LOAD without the mod: %v", err)
+	without, err := modRowsReload(t, raw, false)
+	if rows := modLoadRows(t, err); !slices.ContainsFunc(rows, func(row ui.ModMismatchRow) bool { return row.Mod == warGlaiveMod && row.Kind == ui.ModMismatchItemWorn }) {
+		t.Fatalf("missing weapon notice %+v", rows)
+	}
+	if worn, _ := currentTownMember(t, without, "hero"); worn[0] == g.code {
+		t.Fatalf("the hero still wears unavailable weapon %#x", worn[0])
 	}
 }
 
@@ -591,9 +596,7 @@ func oldTownSave(t *testing.T) []byte {
 	return currentTownSave(t, currentTown(t, nil, nil))
 }
 
-// TestReleaseModItemRowsLoadAnOldSave: an unmarked town SAV loads with no
-// mod and, as for every mod, under the fixture mods when the launcher accepts
-// unmarked saves; the next action, buying the mod's weapon, works.
+// The same unmarked town accepts each fixture mod on the next launch.
 func TestReleaseModItemRowsLoadAnOldSave(t *testing.T) {
 	firstgame.SkipOnSecondGame(t)
 	raw := oldTownSave(t)
@@ -607,11 +610,8 @@ func TestReleaseModItemRowsLoadAnOldSave(t *testing.T) {
 	if worn, _ := currentTownMember(t, plain, "hero"); worn[0] == 0 {
 		t.Fatal("the old save's hero holds no weapon")
 	}
-	if _, err := modRowsReload(t, raw, false, warGlaiveMod); err == nil || !errors.Is(err, ErrModMark) {
-		t.Fatalf("an unmarked save under a mod without -mods-accept-unmarked: %v", err)
-	}
 	for _, ids := range [][]string{{warGlaiveMod}, {bonePikeMod}, {noIronPikeMod}} {
-		g, err := modRowsReload(t, raw, true, ids...)
+		g, err := modRowsReload(t, raw, false, ids...)
 		if err != nil {
 			t.Fatalf("%v: %v", ids, err)
 		}

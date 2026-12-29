@@ -16,10 +16,10 @@ import (
 	"againrom/pkg/formats/sav"
 	"againrom/pkg/hostfile"
 	"againrom/pkg/mapload"
-	"againrom/pkg/mod"
 	"againrom/pkg/namefold"
 	"againrom/pkg/shopstock"
 	"againrom/pkg/sim"
+	"againrom/pkg/ui"
 )
 
 // A character who does not fit the original's file is kept in an extended one
@@ -375,11 +375,16 @@ func (c *storedCharacter) lift(row characterStoreRow, records []byte, t *mapload
 		return modMarkRefusal("%v", err)
 	}
 	mods := tableModContext(t)
-	// Records without a mark name no item of a mod.
-	mods.AcceptUnmarked = true
-	_, changed, err := admitModMark(mark, marked, mods, func(_, _ mod.Set, _ []mod.Difference) bool { return mark.resolves(mods.Items) })
-	if err != nil {
-		return err
+	changed := false
+	if marked {
+		diffs, err := mark.differences(mods.Set)
+		if err != nil {
+			return err
+		}
+		changed = len(diffs) != 0
+		if changed && !mark.resolves(mods.Items) {
+			return &modMarkError{reason: ui.ModMismatchSet, diffs: diffs, text: "the active mods do not supply the character's items or wear positions"}
+		}
 	}
 	member, pack, err := c.recordedHero(state, func(doc *sav.DocumentData) error {
 		_, err := restoreModDomain(doc, mark.Domain, nil)

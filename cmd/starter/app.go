@@ -60,7 +60,6 @@ const (
 	aSkill
 	aPicker
 	aCloseOnPlay
-	aAcceptUnmarked
 	aCheck
 	aFocus        // type in the field i
 	aDown         // lower the number in the field i
@@ -982,8 +981,6 @@ func (a *app) apply(act action) {
 	case aRescan:
 		a.rescan()
 		a.ok(cModsFound, len(a.scan), a.s.modsDir(a.selfDir()))
-	case aAcceptUnmarked:
-		a.s.AcceptUnmarked = !a.s.AcceptUnmarked
 	case aCloseOnPlay:
 		a.s.CloseOnPlay = !a.s.CloseOnPlay
 	case aSelectMission:

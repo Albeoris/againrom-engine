@@ -3,7 +3,6 @@ package game
 import (
 	"bytes"
 	"os"
-	"strings"
 	"testing"
 
 	"againrom/internal/firstgame"
@@ -199,14 +198,16 @@ func TestReleaseModSkillCapRaisesAHeroPastTheOriginalCapAndTheSaveCarriesIt(t *t
 		t.Fatalf("the second save carries level %d, the first carried %d", again, trueLevel)
 	}
 
-	// A LOAD without the mod refuses and names it.
-	plain := releaseFront(t)
-	if _, _, err := plain.RestoreOriginal(raw); err == nil || !strings.Contains(err.Error(), "skill-cap") {
-		t.Fatalf("a load without the mod: %v", err)
-	}
-	// A mission LOAD under a different setting refuses and names the setting.
-	if _, _, err := modSkillCapFront(t, 140).RestoreOriginal(raw); err == nil || !strings.Contains(err.Error(), "skill_cap") {
-		t.Fatalf("a load under another setting: %v", err)
+	for _, limit := range []int32{100, 140} {
+		next := releaseFront(t)
+		if limit != 100 {
+			next = modSkillCapFront(t, limit)
+		}
+		g, id := coldMissionFront(t, next, raw)
+		e := releaseEntity(t, g.live, id)
+		if got := g.live.world.Rules().SkillCap(); got != limit || e.Skill[school] != min(limit, trueLevel) {
+			t.Fatalf("LOAD under cap %d has active cap %d and skill %d", limit, got, e.Skill[school])
+		}
 	}
 }
 

@@ -253,9 +253,9 @@ func TestReleaseModFormulaTablesReachTheCastTheBookAndTheSave(t *testing.T) {
 		t.Errorf("after the cold LOAD the Fire Arrow reach is %d (book %d), want %d", stated, booked, reach)
 	}
 
-	plain := releaseFront(t)
-	if _, _, err := plain.RestoreOriginal(raw); err == nil {
-		t.Error("a game without the mod loaded the SAV written under it")
+	plain, _ := coldMission(t, raw)
+	if plain.live.world.Rules().HasSpellFormulas() {
+		t.Fatal("the saved game reactivated disabled formula tables")
 	}
 }
 

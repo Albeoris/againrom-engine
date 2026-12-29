@@ -1,7 +1,6 @@
 package game
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,7 +41,7 @@ func slotModDir(t *testing.T) string {
 // body slot keeps its stated defence, absorption and weight through a mission
 // SAVE and a cold LOAD under the mod. The SAV's ordinary fields hold the
 // stand-in, whose own numbers differ, so a reader that skipped the mod mark
-// would see other numbers; a LOAD without the mod refuses.
+// would see other numbers.
 func TestReleaseModSlotItemSurvivesAMissionSaveAndColdLoad(t *testing.T) {
 	firstgame.SkipOnSecondGame(t)
 	dir := slotModDir(t)
@@ -170,7 +169,8 @@ func TestReleaseModSlotItemSurvivesAMissionSaveAndColdLoad(t *testing.T) {
 	if standIn.Defence == 6 || after.Defence-before.Defence == standIn.Defence-old.Defence {
 		t.Fatal("the stand-in's numbers equal the mod item's, so the witness proves nothing")
 	}
-	if _, _, err := releaseFront(t).RestoreOriginal(raw); err == nil || !errors.Is(err, ErrModMark) {
-		t.Fatalf("a mission LOAD without the mod: %v", err)
+	plain, id := coldMission(t, raw)
+	if worn, _ := plain.live.world.EquippedItems(id); worn[6].Code == code {
+		t.Fatalf("the missing plate %#x remained equipped", code)
 	}
 }

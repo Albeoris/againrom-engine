@@ -32,8 +32,7 @@ func guestSword(t *testing.T, f *FrontEnd) sim.EntityID {
 // sellsword is armed with the war-glaive fixture's added weapon row instead of
 // the sword, both mods in one load. The second link opens with her holding the
 // glaive at its range; a SAVE inside it marks the glaive with its true row;
-// a cold LOAD under both mods gives her the glaive back, and a LOAD under the
-// chain alone refuses, naming the glaive's mod.
+// a cold LOAD under both mods gives her the glaive back.
 func TestReleaseGuestPartyMemberWieldsAnAddedWeaponRow(t *testing.T) {
 	firstgame.SkipOnSecondGame(t)
 	dir := assembledMods(t, chainModID, chainModID, warGlaiveMod)
@@ -99,8 +98,16 @@ func TestReleaseGuestPartyMemberWieldsAnAddedWeaponRow(t *testing.T) {
 	if err := os.WriteFile(missions, src, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := chainFront(t, dir, chainModID).RestoreOriginal(saved); err == nil || !strings.Contains(err.Error(), warGlaiveMod) {
-		t.Fatalf("a LOAD without the glaive's mod: %v", err)
+	without := chainFront(t, dir, chainModID)
+	open, town, err = without.RestoreOriginal(saved)
+	if rows := modLoadRows(t, err); town || open == nil || len(rows) != 1 || rows[0].Mod != warGlaiveMod {
+		t.Fatalf("the guest's missing weapon notice %+v", rows)
+	}
+	if err := without.App("guest without glaive").OpenMission(open); err != nil {
+		t.Fatal(err)
+	}
+	if worn, _ := without.live.world.EquippedItems(guestSword(t, without)); worn[0].Code == g.code {
+		t.Fatalf("missing guest weapon %#x remained equipped", g.code)
 	}
 }
 

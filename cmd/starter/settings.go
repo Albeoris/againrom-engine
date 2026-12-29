@@ -47,7 +47,7 @@ type settings struct {
 	ModsDir        string                          // empty means the profile default
 	Mods           [frontGameCount]launch.GameMods // by frontGames, their Settings in ModSettings
 	Game           int                             // the game of the selected base, by frontGames; not kept
-	AcceptUnmarked bool                            // pass -mods-accept-unmarked: load saves written without a mod mark
+	AcceptUnmarked bool                            // retained for older game executables
 	ModSettings    []modSetting
 
 	// The rows of launch.Settings, kept in [options]; optionViews binds each

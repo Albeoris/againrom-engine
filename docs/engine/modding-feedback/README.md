@@ -41,9 +41,10 @@ independent API 2 spell choice and per-hero settings.
 
 ## Saves and network play
 
-Keep the previous build and profile when moving campaigns. The engine can
-import an unmarked save with `-mods-accept-unmarked`. A changed mod list
-or version can require a separate confirmation. Keep the original file.
+On this fork, keep the campaign mod enabled and add the four gameplay mods
+to the same game in the starter. Load the existing mission or town and save
+in a new slot. [Changing mods in a campaign](../../mods/MODS.md#changing-mods-in-a-campaign)
+describes which settings carry over and when missing content prevents a load.
 
 The world reader distinguishes older party sections numbered 173–177
 and 180–184 by their tags. Upstream hand sets use 180 with tag `HND1`.

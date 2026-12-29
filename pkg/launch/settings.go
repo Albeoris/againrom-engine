@@ -115,7 +115,7 @@ var (
 		Usage: "a mod setting as <mod>.<key>=<value>; repeat the flag for several (a setting not given keeps the mod's default)"}
 	TraceRules         = Setting{Key: "trace-rules", Kind: Switch, Default: "false", Flag: "trace-rules", Needs: "mods", Usage: "print combat rule decisions with tick, hero and result"}
 	ModsAcceptUnmarked = Setting{Key: "mods-accept-unmarked", Kind: Switch, Default: "false", Flag: "mods-accept-unmarked", Needs: "mods",
-		Usage: "let a saved game that carries no mod mark start under the active mods (without it such a save is refused)"}
+		Usage: "accepted for compatibility, unmarked saves always load under the active mods"}
 	TestPlay = Setting{Key: "test-play", Kind: Switch, Default: "false", Flag: "test-play",
 		Usage: "keep editor test saves and other player files in testplay-profile under the player profile"}
 	// -hero is the map editor's test play: the party window chose the hero.

@@ -2,7 +2,6 @@ package game
 
 import (
 	"bytes"
-	"errors"
 	"image"
 	"image/color"
 	"image/draw"
@@ -179,7 +178,7 @@ func writeAbandonShot(t *testing.T, name string, panel *image.RGBA) {
 // through the in-game menu returns to the town as it entered: the same party,
 // purse, offers and finished count, with mission 30 still offered and no
 // completion paid. The town SAV written after the party is home is read back by
-// a cold LOAD under the mod and refused without it; the mission is entered again.
+// a cold LOAD with and without the mod. The mission is entered again.
 func TestReleaseModAbandonReturnsToTheTownAsEntered(t *testing.T) {
 	firstgame.SkipOnSecondGame(t)
 	f, a, screens, s := abandonTown(t, abandonModDir, "mission-abandon")
@@ -297,9 +296,7 @@ func TestReleaseModAbandonReturnsToTheTownAsEntered(t *testing.T) {
 	}
 	g := abandonReload(t, raw, false)
 	requireAbandonTown(t, "after the cold LOAD", g, entry)
-	if _, err := abandonReloadErr(t, raw, true); err == nil || !errors.Is(err, ErrModMark) {
-		t.Fatalf("a LOAD without the mod: %v", err)
-	}
+	requireAbandonTown(t, "without the mod", abandonReload(t, raw, true), entry)
 
 	// Loss control: a completion of the same mission carries the purse out, so
 	// the equality above is the abandon's doing and not a town that never moves.

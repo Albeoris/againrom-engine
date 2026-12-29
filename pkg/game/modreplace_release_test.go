@@ -1,11 +1,9 @@
 package game
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 
 	"againrom/internal/firstgame"
@@ -113,10 +111,7 @@ func mapHasUnit(m *alm.Map, id uint16) bool {
 // editor-to-play loop of a replaced mission: the editor deletes one unit of
 // the installed mission 20 map and its Save writes the map into the mod's
 // mission entry; the ordinary route from mission 10 then builds mission 20
-// from the mod's map, a SAVE and cold LOAD under the mod keep it, and a LOAD
-// without the mod refuses. The same route without the mod builds the
-// installed map. A mod of a manifest and the same map named 20.alm, the file
-// form, plays the same route.
+// from the mod's map. Both forms preserve the saved units across mod changes.
 func TestReleaseModReplacesACampaignMission(t *testing.T) {
 	firstgame.SkipOnSecondGame(t)
 	dir := replaceMod(t)
@@ -222,15 +217,12 @@ func replacedMissionPlays(t *testing.T, mods string, plain *FrontEnd, unmarked [
 		t.Fatalf("the cold LOAD holds %d entities, want %d", got, want)
 	}
 
-	// A LOAD without the mod refuses, naming it.
-	if _, _, err := guestFront(t, "").RestoreOriginal(saved); !errors.Is(err, ErrModMark) || !strings.Contains(err.Error(), replaceModID) {
-		t.Fatalf("LOAD without the mod: %v", err)
+	base, _ := coldMissionFront(t, guestFront(t, ""), saved)
+	if base.live.mission.state.Number != 20 || mapHasUnit(base.live.mission.state.Map, id) || liveUnitCount(base, id) != 0 || len(base.live.world.Entities()) != len(f.live.world.Entities()) {
+		t.Fatalf("after disabling the map mod, mission %d has %d entities, unit %d on map %v, live %d", base.live.mission.state.Number, len(base.live.world.Entities()), id, mapHasUnit(base.live.mission.state.Map, id), liveUnitCount(base, id))
 	}
-	// An unmarked save of the installed mission 20 is refused under the mod
-	// even where unmarked saves are accepted.
-	k := guestFront(t, mods, replaceModID)
-	k.Table.Mods.AcceptUnmarked = true
-	if _, _, err := k.RestoreOriginal(unmarked); !errors.Is(err, ErrModMark) || !strings.Contains(err.Error(), "replaces that mission's map") {
-		t.Fatalf("unmarked LOAD under the mod: %v", err)
+	edited, _ := coldMissionFront(t, guestFront(t, mods, replaceModID), unmarked)
+	if edited.live.mission.state.Number != 20 || liveUnitCount(edited, id) != 1 || len(edited.live.world.Entities()) != len(plain.live.world.Entities()) {
+		t.Fatalf("after enabling the map mod, mission %d has %d entities, unit %d on map %v, live %d", edited.live.mission.state.Number, len(edited.live.world.Entities()), id, mapHasUnit(edited.live.mission.state.Map, id), liveUnitCount(edited, id))
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"againrom/pkg/mod"
 	"againrom/pkg/modrt"
 	"againrom/pkg/modui"
+	"againrom/pkg/rules"
 	"againrom/pkg/sim"
 	"againrom/pkg/ui"
 )
@@ -158,6 +159,67 @@ func TestLivePracticeSaveRetryAndVictory(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(cold, 25, 1)
+}
+
+func TestMissionSettingsFollowTheirModAcrossLoad(t *testing.T) {
+	run := livePractice(t)
+	f := livePracticeFront(t, run)
+	party := f.ChargenParty(ui.ChargenResult{Name: "Practice", Choices: []int{0, 0, 0}, Stats: []int{31, 27, 24, 29}})
+	if err := f.App("Practice").OpenMission(f.MissionOpenerWith(10, party)); err != nil {
+		t.Fatal(err)
+	}
+	id := f.live.mission.ids[0]
+	if err := f.live.world.SeatLiveSettings([]sim.LiveSetting{{Actor: id, Field: 0, Value: 35}, {Actor: id, Field: 1, Value: 0}}); err != nil {
+		t.Fatal(err)
+	}
+	f.liveOptions(true, uint32(id))[0].Set(50)
+	raw, _, _ := saveCurrentEffect(t, f)
+	restore := func(next modrt.Result) *mapWorld {
+		t.Helper()
+		cold := livePracticeFront(t, next)
+		open, town, err := cold.RestoreOriginal(raw)
+		if err != nil || town {
+			t.Fatalf("mission LOAD: %v", err)
+		}
+		if err := cold.App("Load").OpenMission(open); err != nil {
+			t.Fatal(err)
+		}
+		return cold.live
+	}
+	next := run
+	next.Set.Mods = append([]mod.SetEntry{{ID: "another", Version: "1", Digest: "added"}}, run.Set.Mods...)
+	fields := append([]rules.LiveField{{Mod: "another", Key: "credit", Hero: true, Max: 100}}, run.Rules.LiveFields()...)
+	fields[2].Choices = []string{"on", "other", "off"}
+	fields[2].Min, fields[2].Max, fields[2].Default = 0, 2, 0
+	next.Rules = run.Rules.WithLiveFields(fields, next.Set.Digest())
+	mw := restore(next)
+	actor := mw.mission.ids[0]
+	if mw.world.LiveValue(actor, 0) != 0 || mw.world.LiveValue(actor, 1) != 35 || mw.world.LiveValue(actor, 2) != 2 {
+		t.Fatalf("settings bound to another field or choice: %v", mw.world.LiveSettings())
+	}
+	sim.Step(mw.world, mw.drainLocalPending())
+	if mw.world.LiveValue(actor, 1) != 50 || mw.world.LiveValue(actor, 0) != 0 {
+		t.Fatalf("pending setting reached the wrong mod: %v", mw.world.LiveSettings())
+	}
+	plain := restore(modrt.Result{Rules: rules.Default()})
+	if len(plain.world.LiveSettings()) != 0 || len(plain.pending) != 0 {
+		t.Fatalf("removed mod left settings or orders: %+v %+v", plain.world.LiveSettings(), plain.pending)
+	}
+}
+
+func TestLegacyLiveSettingsDoNotReachOtherMods(t *testing.T) {
+	move := sim.MoveTo(1, sim.CellPoint{})
+	a := currentActionData{
+		LiveSettings: []sim.LiveSetting{{Actor: 1, Field: 0, Value: 35}},
+		Pending: &currentPendingQueue{Commands: []currentPendingCommand{
+			{Command: sim.SetHeroSetting(0, 1, 0, 50)},
+			{Command: move},
+		}},
+	}
+	a.rebindLiveFields(livePractice(t).Rules)
+	if len(a.LiveSettings) != 0 || len(a.Pending.Commands) != 1 || a.Pending.Commands[0].Command != move {
+		t.Fatalf("legacy settings or orders after changing mods: %+v %+v", a.LiveSettings, a.Pending.Commands)
+	}
 }
 
 func TestAWindowReadsAndChangesLiveSettings(t *testing.T) {

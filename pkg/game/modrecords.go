@@ -1,14 +1,12 @@
 package game
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 
 	"againrom/pkg/data"
-	"againrom/pkg/formats/sav"
 	"againrom/pkg/mapload"
 	"againrom/pkg/sim"
 	"againrom/pkg/ui"
@@ -332,10 +330,7 @@ func (a *currentActionData) needsItemTable() bool {
 // rename applies r to the party records of doc's supplement: the party's own,
 // each waiting guest's and the second campaign's. A waiting party's stash is
 // a save with its own mark, renamed when it loads.
-func (r *recordCodes) rename(doc *sav.DocumentData, a *currentActionData) error {
-	if a == nil {
-		return nil
-	}
+func (r *recordCodes) rename(a *currentActionData) {
 	for _, rows := range [][]currentPartyMember{a.Party, a.Roster} {
 		for i := range rows {
 			r.member(&rows[i], true)
@@ -372,27 +367,4 @@ func (r *recordCodes) rename(doc *sav.DocumentData, a *currentActionData) error 
 		}
 		s.QuickSpells = kept
 	}
-	b, err := json.Marshal(a)
-	if err != nil {
-		return err
-	}
-	return sav.SetNativeActions(&doc.State, b)
-}
-
-// recordsNamed reports that another load order leaves the save's item codes
-// matchable: its mark names every mod item, or it holds no record with item
-// codes by number (a waiting guest's, the second campaign's).
-func recordsNamed(saved []byte) bool {
-	doc, err := sav.DecodeDocumentData(saved)
-	if err != nil {
-		return false
-	}
-	if mark, _, err := readModMark(doc); err == nil && mark.Coded != nil {
-		return true
-	}
-	a, err := readCurrentActions(&doc)
-	if a != nil && a.Town != nil {
-		return err == nil && a.Town.Bag == nil && (a.Town.Session == nil || a.Town.Session.Guest == nil)
-	}
-	return err == nil && (a == nil || a.Session == nil || a.Session.Guest == nil && !a.Session.statesCampaign())
 }

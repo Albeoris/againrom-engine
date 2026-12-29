@@ -18,6 +18,91 @@ type partySetting struct {
 	mod.SettingRecord
 }
 
+// Mission rows and queued orders use field numbers. A new mod can shift every
+// number, so keep the names needed to interpret them when the set changes.
+type savedLiveField struct {
+	Mod, Key      string
+	Hero, Boolean bool
+	Choices       []string `json:",omitempty"`
+}
+
+func settingOrder(p currentPendingCommand) bool {
+	return p.Command.Kind == sim.KindHeroSetting || p.Command.Kind == sim.KindModSetting
+}
+
+func (a *currentActionData) nameLiveFields(r sim.Rules) {
+	if len(a.LiveSettings) == 0 && (a.Pending == nil || !slices.ContainsFunc(a.Pending.Commands, settingOrder)) {
+		return
+	}
+	for _, f := range r.LiveFields() {
+		a.LiveKeys = append(a.LiveKeys, savedLiveField{f.Mod, f.Key, f.Hero, f.Boolean, f.Choices})
+	}
+}
+
+func (a *currentActionData) rebindLiveFields(r sim.Rules) {
+	fields := r.LiveFields()
+	type fieldKey struct{ mod, key string }
+	index := make(map[fieldKey]int32, len(fields))
+	for i, f := range fields {
+		index[fieldKey{f.Mod, f.Key}] = int32(i)
+	}
+	rebind := func(field, value int32) (int32, int32, bool) {
+		// Older saves give no names. Never assign their numbers to another mod.
+		if field < 0 || int(field) >= len(a.LiveKeys) {
+			return 0, 0, false
+		}
+		old := a.LiveKeys[field]
+		i, ok := index[fieldKey{old.Mod, old.Key}]
+		if !ok {
+			return 0, 0, false
+		}
+		f := fields[i]
+		if old.Hero != f.Hero || old.Boolean != f.Boolean || (len(old.Choices) > 0) != (len(f.Choices) > 0) {
+			return 0, 0, false
+		}
+		if len(old.Choices) != 0 {
+			if value < 0 || int(value) >= len(old.Choices) {
+				return 0, 0, false
+			}
+			value = int32(slices.Index(f.Choices, old.Choices[value]))
+		}
+		return i, value, value >= f.Min && value <= f.Max
+	}
+	kept := a.LiveSettings[:0]
+	for _, row := range a.LiveSettings {
+		i, n, ok := rebind(row.Field, row.Value)
+		if ok && fields[i].Default != n {
+			row.Field, row.Value = i, n
+			kept = append(kept, row)
+		}
+	}
+	a.LiveSettings = kept
+	weapon := r.Decision(rules.Weapon).Decide != nil
+	if !weapon {
+		a.HandSets = nil
+	}
+	if q := a.Pending; q != nil {
+		orders := q.Commands[:0]
+		for _, order := range q.Commands {
+			c := &order.Command
+			if c.Kind == sim.KindHandSet && !weapon {
+				continue
+			}
+			if settingOrder(order) {
+				i, n, ok := rebind(c.X, c.Y)
+				if !ok {
+					continue
+				}
+				c.X, c.Y = i, n
+			}
+			orders = append(orders, order)
+		}
+		q.Commands = orders
+	}
+	a.LiveKeys = nil
+	a.nameLiveFields(r)
+}
+
 func liveRecord(f rules.LiveField, n int32) mod.SettingRecord {
 	v := mod.Value{Kind: mod.KindInt, Int: int64(n)}
 	if f.Boolean {

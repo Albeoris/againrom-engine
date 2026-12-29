@@ -87,8 +87,9 @@ func missionFlowSave(t *testing.T, f *FrontEnd, auto uint32) []byte {
 	if c.AutoGetMission != auto {
 		t.Fatalf("campaign %+v, want AutoGetMission %d", c, auto)
 	}
-	if !carriesModMark(b) {
-		t.Fatal("no mod mark")
+	mark, present, err := savedModMark(b)
+	if err != nil || !present || mark.SetDigest != f.ModSet().Marked().Digest() {
+		t.Fatalf("saved mod mark %q, present %t: %v", mark.SetDigest, present, err)
 	}
 	return b
 }
@@ -124,6 +125,7 @@ func TestModMissionFlowMainPartySAVContinues(t *testing.T) {
 	f.live.world.CheatAddGold(sim.SelfSlot, 37)
 	b := missionFlowSave(t, f, 20)
 	g := missionFlowFront(t, false)
+	g.Table.Mods.Set.Mods = append(g.Table.Mods.Set.Mods, mod.SetEntry{ID: "extra", Version: "2", Digest: "e"})
 	open, town, err := g.RestoreOriginal(b)
 	if err != nil || town {
 		t.Fatalf("LOAD: %t %v", town, err)

@@ -3,7 +3,6 @@ package game
 import (
 	"bytes"
 	"errors"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -211,47 +210,15 @@ func modInMission(t *testing.T, saved []byte) []byte {
 	return b
 }
 
-func TestLoadRefusalsNameTheMods(t *testing.T) {
-	plain := modTestSAV(t)
-	mark := func(set mod.Set) []byte {
-		d, err := sav.DecodeDocumentData(plain)
-		if err != nil {
-			t.Fatal(err)
+func TestUnmarkedSavesLoadWithActiveMods(t *testing.T) {
+	town := modTestSAV(t)
+	for _, raw := range [][]byte{town, modInMission(t, town)} {
+		for _, accept := range []bool{false, true} {
+			load, err := applyModMark(raw, mapload.ModContext{Set: modTestSet(150), AcceptUnmarked: accept}, rules.Default())
+			if err != nil || !bytes.Equal(load.saved, raw) {
+				t.Fatalf("unmarked save changed or refused with accept-unmarked=%t: %v", accept, err)
+			}
 		}
-		if err := markDocumentForMods(&d, set, nil, nil, nil, nil, nil, nil); err != nil {
-			t.Fatal(err)
-		}
-		b, err := sav.EncodeDocumentData(d)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	other := modTestSet(150)
-	other.Mods = append(other.Mods, mod.SetEntry{ID: "extra", Version: "2", Digest: "e"})
-	for _, c := range []struct {
-		name  string
-		saved []byte
-		ctx   mapload.ModContext
-		want  string
-	}{
-		{"marked save, no mods", mark(modTestSet(150)), mapload.ModContext{}, "skill-cap 1.0.0"},
-		{"marked mission save, other setting", modInMission(t, mark(modTestSet(150))), mapload.ModContext{Set: modTestSet(140)}, `mod "skill-cap" setting skill_cap is 140, the saved game used 150`},
-		{"marked save, extra mod", mark(modTestSet(150)), mapload.ModContext{Set: other}, `mod "extra" is active but the saved game did not use it`},
-		{"marked save, one mod fewer", mark(other), mapload.ModContext{Set: modTestSet(150)}, `mod "extra" 2 is missing`},
-		{"unmarked save, mods", plain, mapload.ModContext{Set: modTestSet(150)}, "-mods-accept-unmarked"},
-	} {
-		_, err := applyModMark(c.saved, c.ctx, rules.Rules{})
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: %v, want a refusal naming %q", c.name, err, c.want)
-		}
-		if err != nil && !strings.Contains(err.Error(), ErrModMark.Error()) {
-			t.Errorf("%s: the refusal is not an ErrModMark: %v", c.name, err)
-		}
-	}
-	got, err := applyModMark(plain, mapload.ModContext{Set: modTestSet(150), AcceptUnmarked: true}, rules.Rules{})
-	if err != nil || !bytes.Equal(got.saved, plain) {
-		t.Fatal("-mods-accept-unmarked did not load the unmarked save as it is", err)
 	}
 }
 
@@ -662,64 +629,8 @@ func TestTheModMarkHoldsAModItemsStandInAndRestoresIt(t *testing.T) {
 	}
 }
 
-// TestLoadRefusalsCarryTheirDifferencesAsData: each refusal answers the Load
-// page's window with the same differences its prose names, and the prose stays
-// the error's text.
-func TestLoadRefusalsCarryTheirDifferencesAsData(t *testing.T) {
-	plain := modTestSAV(t)
-	mark := func(set mod.Set) []byte {
-		d, err := sav.DecodeDocumentData(plain)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := markDocumentForMods(&d, set, nil, nil, nil, nil, nil, nil); err != nil {
-			t.Fatal(err)
-		}
-		b, err := sav.EncodeDocumentData(d)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	// Only a mission save is refused over another version or setting.
-	newer := modTestSet(150)
-	newer.Mods[0].Version, newer.Mods[0].Digest = "1.1.0", "abd"
-	other := modTestSet(150)
-	other.Mods = append(other.Mods, mod.SetEntry{ID: "extra", Version: "2", Digest: "e"})
-	for _, c := range []struct {
-		name  string
-		saved []byte
-		ctx   mapload.ModContext
-		want  ui.ModMismatch
-	}{
-		{"no mods", mark(modTestSet(150)), mapload.ModContext{},
-			ui.ModMismatch{Reason: ui.ModMismatchSet, Rows: []ui.ModMismatchRow{{Kind: ui.ModMismatchMissing, Mod: "skill-cap", Saved: "1.0.0"}}}},
-		{"other version", modInMission(t, mark(modTestSet(150))), mapload.ModContext{Set: newer},
-			ui.ModMismatch{Reason: ui.ModMismatchSet, Rows: []ui.ModMismatchRow{{Kind: ui.ModMismatchVersion, Mod: "skill-cap", Saved: "1.0.0", Current: "1.1.0"}}}},
-		{"other setting", modInMission(t, mark(modTestSet(150))), mapload.ModContext{Set: modTestSet(140)},
-			ui.ModMismatch{Reason: ui.ModMismatchSet, Rows: []ui.ModMismatchRow{{Kind: ui.ModMismatchSetting, Mod: "skill-cap", Setting: "skill_cap", Saved: "150", Current: "140"}}}},
-		{"extra mod", mark(modTestSet(150)), mapload.ModContext{Set: other},
-			ui.ModMismatch{Reason: ui.ModMismatchSet, Rows: []ui.ModMismatchRow{{Kind: ui.ModMismatchAdded, Mod: "extra", Current: "2"}}}},
-		{"one mod fewer", mark(other), mapload.ModContext{Set: modTestSet(150)},
-			ui.ModMismatch{Reason: ui.ModMismatchSet, Rows: []ui.ModMismatchRow{{Kind: ui.ModMismatchMissing, Mod: "extra", Saved: "2"}}}},
-		{"unmarked", plain, mapload.ModContext{Set: modTestSet(150)},
-			ui.ModMismatch{Reason: ui.ModMismatchUnmarked, Rows: []ui.ModMismatchRow{{Kind: ui.ModMismatchAdded, Mod: "skill-cap", Current: "1.0.0"}}}},
-	} {
-		_, err := applyModMark(c.saved, c.ctx, rules.Rules{})
-		var refusal interface{ ModMismatch() ui.ModMismatch }
-		if !errors.As(err, &refusal) || !errors.Is(err, ErrModMark) {
-			t.Fatalf("%s: %v carries no mismatch", c.name, err)
-		}
-		if got := refusal.ModMismatch(); !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
-		}
-		for _, r := range c.want.Rows {
-			if !strings.Contains(err.Error(), r.Mod) {
-				t.Errorf("%s: the prose %q does not name %s", c.name, err, r.Mod)
-			}
-		}
-	}
-	doc, err := sav.DecodeDocumentData(plain)
+func TestUnreadableModMarkReportsTheLoadError(t *testing.T) {
+	doc, err := sav.DecodeDocumentData(modTestSAV(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -732,7 +643,7 @@ func TestLoadRefusalsCarryTheirDifferencesAsData(t *testing.T) {
 	}
 	_, err = applyModMark(broken, mapload.ModContext{Set: modTestSet(150)}, rules.Rules{})
 	var refusal interface{ ModMismatch() ui.ModMismatch }
-	if !errors.As(err, &refusal) || refusal.ModMismatch().Reason != ui.ModMismatchMark || len(refusal.ModMismatch().Rows) != 0 {
+	if !errors.Is(err, ErrModMark) || !errors.As(err, &refusal) || refusal.ModMismatch().Reason != ui.ModMismatchMark || len(refusal.ModMismatch().Rows) != 0 {
 		t.Fatalf("an unreadable mark: %v", err)
 	}
 }

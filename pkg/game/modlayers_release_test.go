@@ -119,8 +119,12 @@ func TestReleaseModLayersWearSaveAndLoad(t *testing.T) {
 	if worn, _ := currentTownMember(t, g, "hero"); worn != wornBefore {
 		t.Fatalf("the LOAD changed the slots: %v -> %v", wornBefore, worn)
 	}
-	if _, err := modItemReload(t, raw, true); err == nil || !errors.Is(err, ErrModMark) {
-		t.Fatalf("a LOAD without the mod: %v", err)
+	plain, err := modItemReload(t, raw, true)
+	if rows := modLoadRows(t, err); len(rows) != 3 || slices.ContainsFunc(rows, func(row ui.ModMismatchRow) bool { return row.Kind != ui.ModMismatchLayer }) {
+		t.Fatalf("removed layer notice %+v", rows)
+	}
+	if worn, _ := currentTownMember(t, plain, "hero"); worn != wornBefore || len(plain.Carried[0].Positions) != 0 {
+		t.Fatalf("unexpected equipment without the layers %v, %v", worn, plain.Carried[0].Positions)
 	}
 
 	// Loss control: the same SAVE and LOAD with the layers taken off must fail
@@ -427,8 +431,7 @@ func TestReleaseModLayersInTheMissionInventory(t *testing.T) {
 	mw.enqueueEquip(cell(cloak))
 	mw.tick()
 
-	// A mission SAVE writes the three layers in the mod leaf, and a cold LOAD
-	// under the same mods wears them again; without the mod it refuses.
+	// SAVE carries the worn layers. A missing layer is reported on LOAD.
 	store := SaveStore{Dir: t.TempDir()}
 	save, _, _ := g.SaveSeams(store, OriginalStore{}, nil)
 	name, err := save(true)
@@ -467,8 +470,15 @@ func TestReleaseModLayersInTheMissionInventory(t *testing.T) {
 	}
 	plain := releaseFront(t)
 	_, _, plainLoad := plain.SaveSeams(store, OriginalStore{}, nil)
-	if _, _, err := plainLoad(localOriginalSaveToken(name)); err == nil || !errors.Is(err, ErrModMark) {
-		t.Fatalf("a mission LOAD without the mod: %v", err)
+	open, town, err = plainLoad(localOriginalSaveToken(name))
+	if rows := modLoadRows(t, err); town || open == nil || len(rows) != 3 || slices.ContainsFunc(rows, func(row ui.ModMismatchRow) bool { return row.Kind != ui.ModMismatchLayer }) {
+		t.Fatalf("removed mission layers %+v", rows)
+	}
+	if err := plain.App("without layers").OpenMission(open); err != nil {
+		t.Fatal(err)
+	}
+	if layers := plain.live.activeLayers(equipmentReturnHero(t, plain)); len(layers) != 0 {
+		t.Fatalf("removed layers remain active %+v", layers)
 	}
 }
 

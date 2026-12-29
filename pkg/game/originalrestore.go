@@ -78,7 +78,6 @@ type originalSource struct {
 // install's mod context, its active rules and its campaign. A mission number
 // of zero is a between-mission save.
 func decodeOriginalSource(saved []byte, mods mapload.ModContext, skills sim.Rules, campaign Campaign, pointed func(int) bool) (*originalSource, error) {
-	raw := saved
 	marked, err := applyModMark(saved, mods, skills)
 	if err != nil {
 		return nil, err
@@ -128,7 +127,7 @@ func decodeOriginalSource(saved []byte, mods mapload.ModContext, skills sim.Rule
 		gone := append(decoded.dropped, decoded.town.bankCampaign().pruneUndeclaredPlaces(mods.Missions)...)
 		marked.dropped = append(droppedMissionRows(gone), adoptChangedGuests(decoded.session, mods)...)
 	}
-	identity, err := restoreMissionIdentity(raw, decoded.mission, decoded.session, mods)
+	identity, err := restoreMissionIdentity(decoded.mission, decoded.session, mods)
 	if err != nil {
 		return nil, err
 	}
@@ -384,6 +383,12 @@ func (s *CampaignSession) restoreOriginalTown(src *originalSource, in originalIn
 			takeBagLoad(whole, &restored[hero], in.table)
 		}
 		currentActions.Town.keepActors(restored)
+	}
+	if codes := src.mods.bagCodes; codes != nil && len(loadedBag) != 0 {
+		c := secondOf(s)
+		before := len(codes.rows)
+		*c.heroBag() = codes.instances(loadedBag, c.heroMember().Name)
+		src.mods.records = append(src.mods.records, codes.rows[before:]...)
 	}
 	cityObjects.publishSessionEntry()
 	s.Town.cityObjects = cityObjects

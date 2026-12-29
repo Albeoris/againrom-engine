@@ -197,9 +197,12 @@ func TestReleaseModHealHostileAndSelfCastReachTheCastAndSurviveSaveAndLoad(t *te
 		healed = hpOf(g.live, enemy)-before >= minHeal
 	}
 
-	plain := releaseFront(t)
-	if _, _, err := plain.RestoreOriginal(saved); err == nil {
-		t.Error("a game without the mod loaded the SAV written under it")
+	plain, _ := coldMission(t, saved)
+	if rule, ok := plain.live.world.Spell(healSpellID); !ok || rule.HealHostile {
+		t.Fatalf("the restored base heal has hostile targeting %v", rule.HealHostile)
+	}
+	if rule, ok := plain.live.world.Spell(fireArrowID); !ok || rule.SelfCast {
+		t.Fatalf("the restored base arrow has self targeting %v", rule.SelfCast)
 	}
 }
 
@@ -316,9 +319,9 @@ func TestReleaseModAreaHitsKeepsABlastToHostileUnitsAcrossSaveAndLoad(t *testing
 			hpOf(late, casterID), restored[0], hpOf(late, allyID), restored[1])
 	}
 
-	plain := releaseFront(t)
-	if _, _, err := plain.RestoreOriginal(inFlight); err == nil {
-		t.Error("a game without the mod loaded the SAV written under it")
+	plain, _ := coldMission(t, inFlight)
+	if rule, ok := plain.live.world.Spell(fireBallSpell); !ok || rule.AreaHits != sim.AreaHitsAll {
+		t.Fatalf("the restored base blast has target filter %d", rule.AreaHits)
 	}
 }
 

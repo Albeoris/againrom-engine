@@ -295,9 +295,12 @@ func TestReleaseModCharacterSavesAndLoadsAsSAV(t *testing.T) {
 		t.Fatalf("after the second LOAD: %v %v", ok, girlWitness(h, again))
 	}
 
-	// A LOAD without the mod refuses by the mod mark.
-	if _, err := characterModReload(t, raw, true); err == nil || !errors.Is(err, ErrModMark) {
-		t.Fatalf("a LOAD without the mod: %v", err)
+	unmodded, err := characterModReload(t, raw, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if member, ok := girlMember(unmodded.Carried); !ok || member.Name != want.Name {
+		t.Fatalf("the saved mercenary disappeared without the mod, got %+v", member)
 	}
 
 	// Loss control: the same hire in an unmodded game saves an armoured girl,
@@ -388,8 +391,9 @@ func TestReleaseModCharacterInAMissionAndItsSave(t *testing.T) {
 		t.Fatalf("after the LOAD the map entity is named %q, want %q", drawn, girlName(g))
 	}
 
-	if _, _, err := characterModFront(t, false).RestoreOriginal(saved); err == nil || !errors.Is(err, ErrModMark) {
-		t.Fatalf("a mission LOAD without the mod: %v", err)
+	plain, _ := coldMission(t, saved)
+	if member, _ := girlInMission(t, plain); member.Name != again.Name {
+		t.Fatalf("saved mercenary name changed from %q to %q", again.Name, member.Name)
 	}
 }
 

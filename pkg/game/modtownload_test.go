@@ -324,9 +324,7 @@ func TestATownSaveKeepsItsModItemsWhenTheirCodesShift(t *testing.T) {
 	}
 }
 
-// A save written before marks named their items: under changed mods it loads
-// when its mark holds no item, and one that holds an item is refused with its
-// own line; under its own mods it loads with the item.
+// A legacy item can survive a mod edit by its code and stand-in.
 func TestATownSaveWrittenBeforeItemKeys(t *testing.T) {
 	item := mapload.ModItem{Mod: "skill-cap", Key: "x", Code: 0x0e01, StandInCode: 0x0e02}
 	f := currentTrainingCity(t)
@@ -338,7 +336,7 @@ func TestATownSaveWrittenBeforeItemKeys(t *testing.T) {
 	empty := modTownKeyless(t, modTownSave(t, f))
 	modTownBuy(t, f, 0, item.Code)
 	held := modTownKeyless(t, modTownSave(t, f))
-	if mark := modTownMark(t, held); len(mark.Items) != 1 || mark.Items[0].Key != "" || mark.keyed() {
+	if mark := modTownMark(t, held); len(mark.Items) != 1 || mark.Items[0].Key != "" {
 		t.Fatalf("the keyless mark holds %+v", mark.Items)
 	}
 	edited := modFilesEdited(set)
@@ -346,12 +344,14 @@ func TestATownSaveWrittenBeforeItemKeys(t *testing.T) {
 	if _, town, err := modTownFront(t, f, items, edited, rules.Default()).RestoreOriginal(empty); err != nil || !town {
 		t.Fatal("a keyless save without items", town, err)
 	}
-	_, _, err := modTownFront(t, f, items, edited, rules.Default()).RestoreOriginal(held)
-	var refusal interface{ ModMismatch() ui.ModMismatch }
-	if !errors.As(err, &refusal) || refusal.ModMismatch().Reason != ui.ModMismatchKeyless ||
-		len(refusal.ModMismatch().Rows) != 1 || refusal.ModMismatch().Rows[0].Kind != ui.ModMismatchFiles ||
-		!strings.Contains(err.Error(), "written before saves named their mod items") {
-		t.Fatalf("a keyless save with an item: %v", err)
+	next := modTownFront(t, f, items, edited, rules.Default())
+	if _, town, err := next.RestoreOriginal(held); err != nil || !town || !slices.Contains(modTownCodes(next, "hero"), item.Code) {
+		t.Fatal("a keyless save under edited mods", town, err)
+	}
+	removed := modTownFront(t, f, nil, mod.Set{}, rules.Default())
+	_, town, err := removed.RestoreOriginal(held)
+	if rows := modLoadRows(t, err); !town || len(rows) != 1 || rows[0].Kind != ui.ModMismatchItemPack || slices.Contains(modTownCodes(removed, "hero"), item.Code) {
+		t.Fatalf("keyless item after mod removal: town %v, rows %+v", town, rows)
 	}
 	same := modTownFront(t, f, items, set, rules.Default())
 	if _, town, err := same.RestoreOriginal(held); err != nil || !town || !slices.Contains(modTownCodes(same, "hero"), item.Code) {
@@ -503,10 +503,7 @@ func TestATownSaveUnderChangedModsHoldsItsGuestsToTheDeclaredMissions(t *testing
 	}
 }
 
-// A town save loads under another load order of its mods, and as changed, so
-// its items are matched by mod and key; a mission save is refused. The item
-// codes of a waiting guest's and the second campaign's records follow.
-func TestATownSaveLoadsUnderAnotherLoadOrder(t *testing.T) {
+func TestReorderedModsRemapGuestAndPartyItemsInTownAndMission(t *testing.T) {
 	doc, err := sav.DecodeDocumentData(modTestSAV(t))
 	if err != nil {
 		t.Fatal(err)
@@ -537,82 +534,71 @@ func TestATownSaveLoadsUnderAnotherLoadOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc.Head.Mission = 3
-	mission, err := sav.EncodeDocumentData(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
 	swapped := set
 	swapped.Mods = []mod.SetEntry{set.Mods[1], set.Mods[0]}
-	load, err := applyModMark(town, mapload.ModContext{Set: swapped, Items: item(0x0e03)}, rules.Rules{})
-	if err != nil || !load.changed {
-		t.Fatalf("a town save under another order: %v", err)
-	}
-	got, err := sav.DecodeDocumentData(load.saved)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := readCurrentActions(&got)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if carried := a.Session.Guest.Start.Member.Carried; !slices.Equal(carried, []uint16{0x0e03}) {
-		t.Fatalf("the waiting guest carries %#x", carried)
-	}
-	if worn := a.Session.Second.Party[0].Member.Worn[0]; worn != 0x0e03 {
-		t.Fatalf("the second campaign's hero wears %#x", worn)
-	}
-	if _, err := applyModMark(mission, mapload.ModContext{Set: swapped}, rules.Rules{}); !errors.Is(err, ErrModMark) {
-		t.Fatalf("a mission save under another order: %v", err)
+	for _, raw := range [][]byte{town, modInMission(t, town)} {
+		load, err := applyModMark(raw, mapload.ModContext{Set: swapped, Items: item(0x0e03)}, rules.Default())
+		if err != nil || !load.changed {
+			t.Fatalf("reordered mods: changed %t, %v", load.changed, err)
+		}
+		got, err := sav.DecodeDocumentData(load.saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := readCurrentActions(&got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if carried := a.Session.Guest.Start.Member.Carried; !slices.Equal(carried, []uint16{0x0e03}) {
+			t.Fatalf("the waiting guest carries %#x", carried)
+		}
+		if worn := a.Session.Second.Party[0].Member.Worn[0]; worn != 0x0e03 {
+			t.Fatalf("the second campaign's hero wears %#x", worn)
+		}
 	}
 }
 
-// A mission save under the same change, and a town save under another set of
-// mods, keep today's refusal and its line.
-func TestChangedModsStillRefuseAMissionSaveAndAnotherSet(t *testing.T) {
-	doc, err := sav.DecodeDocumentData(modTestSAV(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestTownAndMissionSavesLoadWithChangedMods(t *testing.T) {
 	set := modTestSet(150)
-	if err := markDocumentForMods(&doc, set, nil, nil, nil, nil, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	town, err := sav.EncodeDocumentData(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc.Head.Mission = 3
-	mission, err := sav.EncodeDocumentData(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	edited := modFilesEdited(set)
-	if load, err := applyModMark(town, mapload.ModContext{Set: edited}, rules.Rules{}); err != nil || !load.changed {
-		t.Fatalf("a town save under edited files: %v", err)
-	}
-	if load, err := applyModMark(town, mapload.ModContext{Set: modTestSet(140)}, rules.Rules{}); err != nil || !load.changed {
-		t.Fatalf("a town save under another setting: %v", err)
-	}
-	extra := modFilesEdited(set)
+	extra := modTestSet(150)
 	extra.Mods = append(extra.Mods, mod.SetEntry{ID: "extra", Version: "2", Digest: "e"})
-	renamed := modFilesEdited(set)
+	renamed := modTestSet(150)
 	renamed.Mods[0].ID = "skill-cap-2"
+	newer := modTestSet(150)
+	newer.Mods[0].Version = "1.1.0"
 	for _, c := range []struct {
-		name  string
-		saved []byte
-		now   mod.Set
+		name          string
+		before, after mod.Set
 	}{
-		{"a mission save under edited files", mission, edited},
-		{"a town save with one mod more", town, extra},
-		{"a town save under a renamed mod", town, renamed},
-		{"a mission save under another setting", mission, modTestSet(140)},
+		{"all removed", set, mod.Set{}},
+		{"added", set, extra},
+		{"removed", extra, set},
+		{"renamed", set, renamed},
+		{"version", set, newer},
+		{"files", set, modFilesEdited(set)},
+		{"setting", set, modTestSet(140)},
 	} {
-		_, err := applyModMark(c.saved, mapload.ModContext{Set: c.now}, rules.Rules{})
-		line := "this save was written under a different mod set: " + strings.Join(mod.Differences(set, c.now), "; ")
-		var refusal interface{ ModMismatch() ui.ModMismatch }
-		if !errors.As(err, &refusal) || refusal.ModMismatch().Reason != ui.ModMismatchSet || err.Error() != line && !strings.HasSuffix(err.Error(), line) {
-			t.Errorf("%s: %v, want %q", c.name, err, line)
+		doc, err := sav.DecodeDocumentData(modTestSAV(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := markDocumentForMods(&doc, c.before, nil, nil, nil, nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		for _, mission := range []uint32{0, 3} {
+			doc.Head.Mission = mission
+			saved, err := sav.EncodeDocumentData(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			load, err := applyModMark(saved, mapload.ModContext{Set: c.after}, rules.Default())
+			if err != nil || !load.changed {
+				t.Errorf("%s, mission %d: changed %t, %v", c.name, mission, load.changed, err)
+				continue
+			}
+			if got, err := sav.Open(load.saved); err != nil || got.Head.Mission != mission {
+				t.Errorf("%s, mission %d: saved mission was lost: %v", c.name, mission, err)
+			}
 		}
 	}
 }

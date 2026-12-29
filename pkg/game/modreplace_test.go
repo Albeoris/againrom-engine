@@ -99,19 +99,18 @@ func TestSetModMissionsRefusesAReplacementTheInstallDoesNotBearOut(t *testing.T)
 	}
 }
 
-func TestAnUnmarkedSaveInsideAReplacedMissionIsRefused(t *testing.T) {
+func TestRestoreMissionUsesTheActiveReplacementWithoutAMark(t *testing.T) {
 	ctx := mapload.ModContext{Missions: mod.MissionData{Missions: []mod.Mission{replaceDecl()}}}
-	unmarked := []byte("an unmarked save")
-	if err := refuseUnmarkedReplaced(unmarked, 20, ctx); err == nil ||
-		!strings.Contains(err.Error(), `mission 20 without a mod mark, and mod "r" replaces that mission's map`) {
-		t.Fatalf("mission 20: %v", err)
+	id, err := restoreMissionIdentity(20, nil, ctx)
+	if err != nil || id.replaced == nil || id.replaced.Key != "ambush" || id.guest {
+		t.Fatalf("mission 20: %+v, %v", id, err)
 	}
 	for _, n := range []int{0, 10} {
-		if err := refuseUnmarkedReplaced(unmarked, n, ctx); err != nil {
-			t.Fatalf("mission %d: %v", n, err)
+		if id, err := restoreMissionIdentity(n, nil, ctx); err != nil || id.modMap() {
+			t.Fatalf("mission %d: %+v, %v", n, id, err)
 		}
 	}
-	if err := refuseUnmarkedReplaced(unmarked, 20, mapload.ModContext{}); err != nil {
-		t.Fatalf("without the mod: %v", err)
+	if id, err := restoreMissionIdentity(20, nil, mapload.ModContext{}); err != nil || id.modMap() {
+		t.Fatalf("without the mod: %+v, %v", id, err)
 	}
 }
