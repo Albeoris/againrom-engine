@@ -10,24 +10,58 @@ import (
 	"againrom/pkg/mapload"
 	"againrom/pkg/mod"
 	"againrom/pkg/modrt"
+	"againrom/pkg/rules"
 	"againrom/pkg/sim"
 	"againrom/pkg/ui"
 )
 
+type handExample struct {
+	mods []string
+	key  string
+}
+
+func eachHandExample(t *testing.T, run func(*testing.T, handExample, []mod.Entry)) {
+	t.Helper()
+	for _, example := range []handExample{
+		{[]string{"hands"}, "distance"},
+		{[]string{"weapon-sets", "weapon-practice"}, "mode"},
+	} {
+		t.Run(example.mods[0], func(t *testing.T) {
+			entries, err := mod.Resolve(filepath.Join("..", "..", "docs", "mods", "examples"), example.mods)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run(t, example, entries)
+		})
+	}
+}
+
+func (example handExample) rangeSetting(t *testing.T, mw *mapWorld, id sim.EntityID, value int32) sim.Command {
+	t.Helper()
+	i := slices.IndexFunc(mw.world.Rules().LiveFields(), func(field rules.LiveField) bool {
+		return field.Mod == example.mods[0] && field.Key == example.key
+	})
+	if i < 0 {
+		t.Fatal("no setting", example.key)
+	}
+	return sim.SetHeroSetting(mw.localSlot, id, int32(i), value)
+}
+
 // The example mod on two machines: record, arrows, the rule by distance, twins,
 // a full pack, two hands against a shield, a save and a load, a sale and a drop.
 func TestHandSetsSwitchSaveAndMatchOnTwoMachines(t *testing.T) {
-	entries, err := mod.Resolve(filepath.Join("..", "..", "docs", "mods", "examples"), []string{"hands"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	eachHandExample(t, matchHandSets)
+}
+
+func matchHandSets(t *testing.T, example handExample, entries []mod.Entry) {
+	t.Helper()
 	var traced []string
 	res, err := modrt.Load(entries, "rom1-en", nil, modrt.Options{Report: func(s string) { t.Error(s) },
 		Trace: func(s string) { traced = append(traced, s) }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(ModCheckLines(res), "\n"), "on_weapon: hands/main.star:1") {
+	if !strings.Contains(strings.Join(ModCheckLines(res), "\n"), "on_weapon: "+example.mods[0]+"/main.star:") {
 		t.Fatal("Check omitted the decision", ModCheckLines(res))
 	}
 	sword, shield, bow := shieldWearWeapon(eqSwordCode), shieldWearShield(), shieldWearWeapon(swLongbowCode)
@@ -102,7 +136,7 @@ func TestHandSetsSwitchSaveAndMatchOnTwoMachines(t *testing.T) {
 	}
 	// press runs a button of the window's row on one machine and both obey it.
 	row := func(set int) ui.KitRow {
-		r, ok := a.kitRow("hands", uint32(id), set)
+		r, ok := a.kitRow(example.mods[0], uint32(id), set)
 		if !ok {
 			t.Fatal("no row for set", set)
 		}
@@ -116,15 +150,6 @@ func TestHandSetsSwitchSaveAndMatchOnTwoMachines(t *testing.T) {
 		cmds := slices.Clone(a.live.pending)
 		a.live.pending = a.live.pending[:0]
 		tick(cmds...)
-	}
-	setting := func(key string, v int32) {
-		for i, field := range a.live.world.Rules().LiveFields() {
-			if field.Key == key {
-				tick(sim.SetHeroSetting(a.live.localSlot, id, int32(i), v))
-				return
-			}
-		}
-		t.Fatal("no setting", key)
 	}
 	expect := func(f *FrontEnd, step string, weapon, off uint16) {
 		if w, s := held(f); w != weapon || s != off {
@@ -141,7 +166,7 @@ func TestHandSetsSwitchSaveAndMatchOnTwoMachines(t *testing.T) {
 	if exceedsSAV(raw) || len(a.live.world.SavedHandSets()) != 0 {
 		t.Fatal("a mission with no set left the SAV bytes")
 	}
-	setting("distance", 0)
+	tick(example.rangeSetting(t, a.live, id, 0))
 	press(row(1).Record)
 	if r := row(1); !r.Recorded || !r.Worn || r.Clear == nil || len(r.Cells[0].Cell.Info) == 0 || r.Cells[1].Cell.Icon == nil && len(r.Cells[1].Cell.Info) == 0 {
 		t.Fatalf("set I row %+v", r)
@@ -199,7 +224,7 @@ func TestHandSetsSwitchSaveAndMatchOnTwoMachines(t *testing.T) {
 	expect(b, "take I after LOAD", eqSwordCode, eqShieldCode)
 
 	// The rule: a far enemy takes the bow, a near one the sword.
-	setting("distance", 1)
+	tick(example.rangeSetting(t, a.live, id, 1))
 	enemy := poolEntity(t, a.live.world, 91).ID
 	// A blow opens the hostilities. He walks away: the rule waits while he
 	// moves, then takes the bow.
@@ -233,7 +258,7 @@ func TestHandSetsSwitchSaveAndMatchOnTwoMachines(t *testing.T) {
 	if !slices.ContainsFunc(traced, func(s string) bool { return strings.Contains(s, "on_weapon") && strings.HasSuffix(s, "-> set 2") }) {
 		t.Fatal("trace", traced)
 	}
-	setting("distance", 0)
+	tick(example.rangeSetting(t, a.live, id, 0))
 	order(sim.HandSetTake, 2, 0)
 	expect(a, "take II", swLongbowCode, 0)
 

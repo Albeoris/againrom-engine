@@ -26,7 +26,7 @@ Decision: `ACCEPTED`, `CANDIDATE`, `REJECTED`. Delivery: `OPEN`, `PARTIAL`, `BUI
 | QOL-004 | Several spells armed for autocast on one unit | ACCEPTED | BUILT | With party-tactics a caster can mark every eligible spell. The book exposes mage defaults and spell overrides. Targeting uses visible threats, card knowledge and area safety. Manual casts and legacy single selections remain available. | [Book controls, priorities, targets, reserve and save behaviour](AUTOCAST.md) |
 | QOL-005 | Inventory workbench: useful grouping, filtering, sorting and less pointer travel | ACCEPTED | OPEN | Opening or changing a view never reorders canonical item instances. Any real move remains an explicit deterministic inventory command | Split into presentation-only filters, comparison, safety tags and bulk actions before dispatch; do not make one oversized inventory story |
 | QOL-006 | Named equipment sets that equip a complete outfit in one action | ACCEPTED | OPEN | Applying a set is one atomic validated equipment command. Capacity, wear rules and item identity are checked before any slot changes; failure leaves the old outfit intact | Decide number and names of sets, where names persist, town versus combat availability and what happens to displaced gear |
-| QOL-007 | Fighter weapon sets | ACCEPTED | BUILT | With weapon-sets both sets use ordinary equip orders on owned items. Only the active hand slots contribute bonuses. | See [Fighter weapon sets](#fighter-weapon-sets) |
+| QOL-007 | Fighter weapon sets | ACCEPTED | BUILT | The weapon-sets script selects an owned pair. The engine validates and equips both hands in one step. Only the active hand slots contribute bonuses. | See [Fighter weapon sets](#fighter-weapon-sets) |
 | QOL-008 | Autocast policies inspired by Allods 2 | CANDIDATE | PARTIAL | Allods 2 is design inspiration, never evidence for ROM1. | QOL-004 covers priority, mana reserve, healing thresholds and elemental responses. Mage tactics add threat preferences, rotation, movement prediction and limits on friendly fire. |
 | QOL-009 | Item lock, favourite and junk tags | CANDIDATE | OPEN | Tags do not change item stats or stacking. Locked items are excluded from sell, drop and bulk-transfer commands unless explicitly unlocked | Decide whether tags persist in a save or only in the local profile and whether equipment-set members are locked automatically |
 | QOL-010 | Side-by-side item comparison with exact stat, resistance, spell and price deltas | CANDIDATE | OPEN | Read-only projection of the same recompute and price paths production uses; it never invents a second item calculator | Define comparison target for pack, ground loot and shop, and how unknown or conditional effects are shown |
@@ -72,9 +72,19 @@ remainder in the row rather than marking the whole idea built.
 
 ## Fighter weapon sets
 
-Enable [weapon-sets](../mods/examples/weapon-sets/) to use the panel.
-Choose either this panel or the upstream [hands](../mods/examples/hands/) mod.
-The previous-weapon key also works on a plain launch.
+[Weapon sets 2.0](../mods/examples/weapon-sets/) runs on upstream API 2.
+The [script](../mods/examples/weapon-sets/main.star) opens a fighter window
+beside the hero card. It uses `on_weapon` to choose between two recorded
+pairs. The engine validates the switch and keeps the selected attack.
+The [controls and limits](../mods/examples/weapon-sets/README.md) apply
+to both games. The previous-weapon key also works on a plain launch.
+
+### Fork panel for existing campaigns
+
+The [1.0 package](../mods/legacy/weapon-sets/) still selects the fork's
+extended panel. Keep it in a separate mods folder with the campaign's
+other mods. Both versions use the same ID. The following controls and
+timers belong to 1.0.
 
 Select one fighter with a pack. Click the crossed sword and bow in the
 spellbook corner of the portrait. The button uses the installed item icons
@@ -120,16 +130,9 @@ Older saves open in manual mode.
 
 ## Fighter practice
 
-Enable [weapon-practice](../mods/examples/weapon-practice/) in the starter.
-The [script](../mods/examples/weapon-practice/main.star) uses the upstream
-[combat facts](../mods/MODS.md#combat-facts) API. Select one practice mod.
-
-- A missed physical attack earns 50% of the estimated successful hit.
-- An incoming physical attempt earns 5% of the estimated return hit with
-  the weapon in hand. A miss or a hit absorbed by armour counts. No shield
-  is required.
-- The estimate includes armour, the skill cap and ordinary modifiers.
-  Each event rounds down to whole points. For a return hit worth 27 points
-  the fighter earns one point. A return hit worth 19 earns zero.
-- Only eligible fighters facing hostile computer opponents train.
-  Movement, guarding, nearby kills and spell damage alone earn nothing.
+[Weapon practice](../mods/examples/weapon-practice/) grants 50% on a miss
+and 5% on an incoming attack. The [script](../mods/examples/weapon-practice/main.star)
+uses `on_attack_finished` and `hit_worth` from the upstream
+[combat facts](../mods/MODS.md#combat-facts) API. This includes enemy
+misses and fully absorbed blows. Movement, guarding, nearby kills and
+spell damage alone earn nothing.

@@ -1,0 +1,27 @@
+[mode]
+scope = "hero"
+type = "choice"
+choices = ["manual", "range", "prefer"]
+label = { en = "Switching", ru = "Смена оружия" }
+default = "manual"
+
+[magic]
+scope = "hero"
+type = "bool"
+label = { en = "II against magic", ru = "II против магии" }
+default = false
+
+[low]
+scope = "hero"
+type = "int"
+label = { en = "II below HP (%)", ru = "II при здоровье ниже (%)" }
+min = 0
+max = 100
+default = 0
+
+[hurt]
+scope = "hero"
+type = "bool"
+label = { en = "Recovering", ru = "Восстановление здоровья" }
+default = false
+editable = false

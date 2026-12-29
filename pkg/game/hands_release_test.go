@@ -2,7 +2,6 @@ package game
 
 import (
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,18 +12,16 @@ import (
 )
 
 func TestReleaseHandsExampleInTheFirstMission(t *testing.T) {
-	entries, err := mod.Resolve(filepath.Join("..", "..", "docs", "mods", "examples"), []string{"hands"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, queued := range []bool{false, true} {
-		t.Run(fmt.Sprintf("queued=%t", queued), func(t *testing.T) {
-			fightWithHands(t, entries, queued)
-		})
-	}
+	eachHandExample(t, func(t *testing.T, example handExample, entries []mod.Entry) {
+		for _, queued := range []bool{false, true} {
+			t.Run(fmt.Sprintf("queued=%t", queued), func(t *testing.T) {
+				fightWithHands(t, example, entries, queued)
+			})
+		}
+	})
 }
 
-func fightWithHands(t *testing.T, entries []mod.Entry, queued bool) {
+func fightWithHands(t *testing.T, example handExample, entries []mod.Entry, queued bool) {
 	t.Helper()
 	var trace []string
 	f, app := startCombatExample(t, entries, func(s string) { trace = append(trace, s) })
@@ -70,7 +67,7 @@ func fightWithHands(t *testing.T, entries []mod.Entry, queued bool) {
 			t.Fatalf("set %d: %+v", k+1, v)
 		}
 	}
-	step(sim.HandSetOrder(mw.localSlot, id, sim.HandSetTake, 1, 0))
+	step(example.rangeSetting(t, mw, id, 1), sim.HandSetOrder(mw.localSlot, id, sim.HandSetTake, 1, 0))
 	h := releaseEntity(t, mw, id)
 	if !sets()[0].Worn || h.Reach != 1 {
 		t.Fatalf("sword reach %d sets %+v", h.Reach, sets())
