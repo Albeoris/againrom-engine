@@ -544,10 +544,15 @@ func (w *World) motionReserves(m *SavedActorMotion, x, y int32) bool {
 // currentSlotOwns reports that the current slot of layer at (x, y) is id's.
 func (w *World) currentSlotOwns(id EntityID, layer int, x, y int32) bool {
 	m := w.motionFor(id)
-	if m == nil || !m.Current || x < 0 || x >= 256 || y < 0 || y >= 256 {
+	if m == nil || !m.Current {
 		return false
 	}
-	c := w.motionCell(uint16(y)<<8 | uint16(x))
+	key, ok := savedPlaneKey(x, y)
+	return ok && w.boundSlotOwns(id, layer, key)
+}
+
+func (w *World) boundSlotOwns(id EntityID, layer int, key uint16) bool {
+	c := w.motionCell(key)
 	if c == nil {
 		return false
 	}

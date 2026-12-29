@@ -164,8 +164,8 @@ func TestClearPathMultipleBodiesAndSavedSlots(t *testing.T) {
 			w.grid[y*16+8] = w.grid[y*16+7]
 		}
 		actors := w.Entities()
-		other := actors[1]
-		other.ID, other.X = 4, 8
+		other := cbEnt(4, 8, 8)
+		other.Owner, other.DyingTime = actors[1].Owner, 2
 		w, err := NewRelatedWorld(17, w.Bounds(), mode, Terrain{Block: w.grid}, append(actors, other), nil, w.Relations())
 		if err != nil {
 			t.Fatal(err)
@@ -175,8 +175,10 @@ func TestClearPathMultipleBodiesAndSavedSlots(t *testing.T) {
 		}
 		w.SetRules(w.Rules().WithClearPath())
 		seen := map[EntityID]bool{}
+		cmds := []Command{Damage(other.ID, other.HP)}
 		for range 200 {
-			Step(w, nil)
+			Step(w, cmds)
+			cmds = nil
 			a := w.entities[0]
 			if a.HasBodyTarget {
 				seen[a.BodyTarget] = true

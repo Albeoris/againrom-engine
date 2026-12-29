@@ -768,7 +768,8 @@ func (w *World) cellsOpen(s *routeScratch, self int, x, y int32, size uint8, rou
 			if body, ok := s.clearing.cells[cell{cx, cy}]; ok {
 				occupants--
 				if key, saved := savedPlaneKey(cx, cy); saved {
-					clearedSlot = w.ownsSavedFootprint(w.entities[body.index].ID, layer, key) || w.currentSlotOwns(w.entities[body.index].ID, layer, cx, cy)
+					id := w.entities[body.index].ID
+					clearedSlot = w.ownsSavedFootprint(id, layer, key) || w.boundSlotOwns(id, layer, key)
 				}
 			}
 		}
