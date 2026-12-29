@@ -1,0 +1,5 @@
+id = "weapon-sets"
+title = "Weapon sets"
+version = "1.0"
+api = 2
+conflicts = ["hands"]

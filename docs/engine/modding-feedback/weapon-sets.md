@@ -1,24 +1,22 @@
 # Fighter weapon sets
 
-Upstream `7f20b3924` can equip the right weapon for an ordered enemy.
-The [hands example](../../mods/examples/hands/) records two exact pairs,
-checks both against the selected target and can draw a bow for a flyer.
-The [mod API](../../mods/MODS.md#two-weapon-sets-with-on_weapone) supplies
-a window, the swap key, attack legality, distance and current casting activity.
+[Weapon sets 2.0](../../mods/examples/weapon-sets/) runs on upstream
+0.183.0. The [weapon decision](../../mods/MODS.md#two-weapon-sets-with-on_weapone)
+can use reach, legality, health and visible casting. Both hands change
+in one step. A mission save keeps the exact items and a pending attack.
 
-The [fighter panel](../QOL.md#fighter-weapon-sets) also remembers the pairs
-across missions, shows the spare behind the shoulder and reacts to a
-specific school of magic. The fork uses the same `sim.HandStep` transfer
-as the engine. A script that owns weapon choice has priority. The two
-example packages cannot be selected together.
+The [1.0 panel](../QOL.md#fork-panel-for-existing-campaigns) also keeps the
+items across missions and draws the spare behind the shoulder. At
+`6aa0b6874`, `pkg/modrt/events.go` exposes no spell school, spell target or
+tick in `weaponFields`. The decision in `pkg/sim/weaponchoice.go` requires
+a visible enemy. A script cannot time a return to I after combat.
 
 ## Remaining API requests
 
 1. **Carry sets with party members.** Rebind each surviving weapon and
    shield on mission entry. Clear a missing reference when the item was
    sold, dropped or consumed. A matching item code alone cannot identify
-   a particular enchanted item. Preserve a save made between the two
-   equipment steps. Reset combat timers at a new mission.
+   a particular enchanted item. Reset combat timers at a new mission.
 2. **Report relevant threats.** Distinguish a visible spell aimed at the
    fighter from another caster elsewhere in sight. Include the known school,
    target, incoming flight or recent impact and a tick for the last manual
@@ -39,7 +37,7 @@ example packages cannot be selected together.
   change. An unseen caster cannot. A low-health rule has separate entry
   and release thresholds to prevent repeated swaps.
 - Sell one of two similar weapons, then leave town. Only a surviving
-  reference may be restored. Save between the weapon and shield transfers
+  reference may be restored. Save during a swing with a queued attack
   and compare the resumed hands on both peers.
 - A single owned fighter shows the control. A mage keeps the book. A group
   has no individual portrait control. Disabling the mod keeps the usual
