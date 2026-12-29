@@ -73,6 +73,7 @@ const currentWriterCarriers = currentCarrierTerrainBlockPlane | currentCarrierSe
 
 type currentActionData struct {
 	LiveSettings         []sim.LiveSetting  `json:",omitempty"`
+	LiveKeys             []savedLiveField   `json:",omitempty"`
 	HandSets             []sim.SavedHandSet `json:",omitempty"`
 	structureGenerated   map[uint32]bool
 	StructureBindings    *[]currentStructureBinding   `json:",omitempty"`
@@ -852,11 +853,8 @@ func projectCurrentActions(doc *sav.DocumentData, state *SnapshotSAVDocument, w 
 	if err := captureCurrentNativeBasis(doc, &a); err != nil {
 		return err
 	}
-	b, err := json.Marshal(a)
-	if err != nil {
-		return err
-	}
-	return sav.SetNativeActions(&doc.State, b)
+	a.nameLiveFields(mapload.TableRules(table))
+	return writeCurrentActions(doc, &a)
 }
 
 func resolveCurrentActions(ms *Mission, a *currentActionData) (map[sim.EntityID]sim.EntityID, error) {

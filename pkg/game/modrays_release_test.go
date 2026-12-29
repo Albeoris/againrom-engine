@@ -142,9 +142,9 @@ func TestReleaseModRaysHitAndDrawEveryEnemyAndSurviveSaveAndLoad(t *testing.T) {
 		late.tick()
 	}
 
-	plain := releaseFront(t)
-	if _, _, err := plain.RestoreOriginal(inFlight); err == nil {
-		t.Error("a game without the mod loaded the SAV written under it")
+	plain, _ := coldMission(t, inFlight)
+	if rule, ok := plain.live.world.Spell(sim.PrismaticSpellID); !ok || rule.Rays != 0 {
+		t.Fatalf("the restored base spray has ray override %d", rule.Rays)
 	}
 }
 

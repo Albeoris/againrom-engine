@@ -216,9 +216,9 @@ func TestReleaseModFireBallRadiusCoversTheMapAndSurvivesSaveAndLoad(t *testing.T
 		t.Fatalf("restored in-flight cast drew %d bursts, want %d", got, bursts)
 	}
 
-	plain := releaseFront(t)
-	if _, _, err := plain.RestoreOriginal(during); err == nil {
-		t.Error("a game without the mod loaded the SAV written under it")
+	plain, _ := coldMission(t, during)
+	if rule, ok := plain.live.world.Spell(fireBallSpell); !ok || rule.Radius != 1 {
+		t.Fatalf("the restored base Fire Ball has radius %d", rule.Radius)
 	}
 }
 

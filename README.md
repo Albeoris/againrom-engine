@@ -187,7 +187,6 @@ a player needs most:
 | Movies, Mission movies | play the intro, and the movies of the missions |
 | Saves folder | where saves go; empty means the default (see [Saves](#saves)) |
 | In a window | start in a window; Alt+Enter switches in the game |
-| Load unmarked saves | with mods on, also load saves made without them |
 | Debug mode of the map in network games | when you host: every player may open the mode with Ctrl+Shift+F9 |
 | Close after Play | close the starter when the game starts |
 | Starter language | the words of the starter; the games keep their own |
@@ -273,10 +272,11 @@ their mods, or without any while **Plain game, no modules** is chosen. **rescan*
 finds a mod you added while the starter was open. A mod that does not fit the
 game or another mod says so in red. **Missions** starts a mission of a mod.
 
-A save made with mods remembers them, and loads only with the same mods and
-settings. A save made in a town also loads after a mod was updated or its
-settings changed. A save made without mods loads with mods on only when **Load
-unmarked saves** is on.
+In this fork, a single-player campaign resumes with the mods and settings
+selected at launch. You can add, remove or update mods between saves, even
+mid-mission or if you started without mods. Keep the original save and use
+a new slot. Removing a mod can cost the party items or leave the game
+without a map or character it needs to resume.
 
 ## Map editor
 

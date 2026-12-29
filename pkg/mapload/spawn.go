@@ -1697,8 +1697,7 @@ func (t *Table) rules() sim.Rules {
 type ModContext struct {
 	// Set is the resolved mod set; empty when no mod is active.
 	Set mod.Set
-	// AcceptUnmarked lets a save without a mod mark start under the active
-	// mods; without it such a save is refused.
+	// AcceptUnmarked remains for callers that supply the legacy switch.
 	AcceptUnmarked bool
 	// Items are the items the mods added to the item tables.
 	Items []ModItem

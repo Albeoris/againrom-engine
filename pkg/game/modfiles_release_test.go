@@ -3,7 +3,6 @@ package game
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"image/color"
 	"os"
@@ -353,9 +352,7 @@ func TestReleaseModInstallFilesDrawPlayAndPrintTheModsFiles(t *testing.T) {
 	t.Logf("square: %d pixels of the mod's colour; home title %q; slot %d", square, got.title, slot)
 }
 
-// A town SAV made with a mod of pictures and a sound loads without it, and one
-// made with the same files and a script that sets a rule carries a mark naming
-// that mod and is refused without it.
+// Only the rule mod leaves a mark. Both saves still load without it.
 func TestReleaseModInstallFilesSaveLoadsWithoutAStateFreeMod(t *testing.T) {
 	f, slot := modFilesInstall(t)
 	if f.Archives.Game() != base.GameROM1 {
@@ -379,9 +376,9 @@ func TestReleaseModInstallFilesSaveLoadsWithoutAStateFreeMod(t *testing.T) {
 		if c.marked != (len(ids) == 1 && ids[0] == c.id) || !c.marked && !bytes.Equal(stripped, raw) {
 			t.Errorf("%s: the mark names %v", c.id, ids)
 		}
-		_, err := townModReload(t, raw, "")
-		if c.marked != (err != nil) || c.marked && !errors.Is(err, ErrModMark) {
-			t.Errorf("%s: a LOAD without the mod: %v", c.id, err)
+		plain, err := townModReload(t, raw, "")
+		if err != nil || plain.Town.Gold() != g.Town.Gold() || !plain.ModSet().Empty() {
+			t.Fatalf("%s failed to restore the town under the base rules, %v", c.id, err)
 		}
 	}
 }
@@ -473,10 +470,7 @@ func TestReleaseSecondModInstallFilesDrawPlayAndPrintTheModsFiles(t *testing.T) 
 	}
 }
 
-// A mod that serves only the body list changes the hero's class, so it is
-// not state-free: its SAV carries the mod mark, is refused without the mod
-// and loads with it. A text is state, a picture is not (see
-// TestReleaseModInstallFilesSaveLoadsWithoutAStateFreeMod).
+// A body list changes the hero's class and leaves a mark in the save.
 func TestReleaseModInstallFilesTextModIsMarkedAndItsSaveNeedsTheMod(t *testing.T) {
 	f, _ := modFilesInstall(t)
 	if f.Archives.Game() != base.GameROM1 {
@@ -521,8 +515,8 @@ func TestReleaseModInstallFilesTextModIsMarkedAndItsSaveNeedsTheMod(t *testing.T
 	if _, ids := withoutModMark(t, raw); len(ids) != 1 || ids[0] != id {
 		t.Fatalf("the SAV's mark names %v, want [%s]", ids, id)
 	}
-	if _, err := townModReload(t, raw, ""); err == nil || !errors.Is(err, ErrModMark) {
-		t.Fatalf("a LOAD without the mod: %v", err)
+	if plain, err := townModReload(t, raw, ""); err != nil || plain.Town.Chapter() != g.Town.Chapter() {
+		t.Fatalf("town LOAD without the text mod failed, %v", err)
 	}
 	with := modFilesFront(t, &res)
 	dir := t.TempDir()

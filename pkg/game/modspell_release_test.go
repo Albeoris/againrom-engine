@@ -216,9 +216,8 @@ func TestReleaseModSpellEditsReachACastAndTheSave(t *testing.T) {
 		t.Errorf("the restored mage's spell is %+v ok=%v, want the edited mana 7 and range 21", slot, ok)
 	}
 
-	plain := spellModFront(t, "")
-	if _, _, err := plain.RestoreOriginal(raw); err == nil {
-		t.Error("a game without the mod loaded the SAV written under it")
+	if _, _, err := probe.RestoreOriginal(raw); err == nil || !strings.Contains(err.Error(), "saved book root differs from current actor") {
+		t.Fatalf("incompatible spell book, got %v", err)
 	}
 	for _, power := range []int32{0, 100} {
 		t.Run(fmt.Sprintf("whole_columns_power%d", power), func(t *testing.T) {

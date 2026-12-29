@@ -1,7 +1,6 @@
 package game
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -121,8 +120,17 @@ func TestReleaseSecondShopStocksUnderModItems(t *testing.T) {
 	if _, town, err := load("town.sav"); err != nil || !town || !slices.ContainsFunc(g.Town.second.heroItems(), isGlaive) {
 		t.Fatalf("LOAD under the mod: town %v, %v", town, err)
 	}
-	_, _, load = secondGameFront(t).SaveSeams(SaveStore{Dir: t.TempDir()}, OriginalStore{Dir: saves}, nil)
-	if _, _, err := load("town.sav"); !errors.Is(err, ErrModMark) {
-		t.Fatalf("LOAD without the mod: %v", err)
+	plain := secondGameFront(t)
+	_, _, load = plain.SaveSeams(SaveStore{Dir: t.TempDir()}, OriginalStore{Dir: saves}, nil)
+	_, town, err := load("town.sav")
+	if rows := modLoadRows(t, err); !town || len(rows) != 1 || rows[0].Kind != ui.ModMismatchItemPack || rows[0].Mod != "dearer" || rows[0].What != "glaive" {
+		t.Fatalf("LOAD without the shop mod returned town %v, lost %+v", town, rows)
+	}
+	if plain.Town.Gold() != g.Town.Gold() || slices.ContainsFunc(plain.Town.second.heroItems(), isGlaive) {
+		t.Fatal("the missing glaive stayed in the pack or the purchase was refunded")
+	}
+	cold := secondGameFront(t)
+	if _, town, err := cold.RestoreOriginal(currentTownSave(t, plain)); err != nil || !town || cold.Town.Gold() != g.Town.Gold() || slices.ContainsFunc(cold.Town.second.heroItems(), isGlaive) {
+		t.Fatalf("another SAVE and LOAD after removing the glaive: town %v, %v", town, err)
 	}
 }

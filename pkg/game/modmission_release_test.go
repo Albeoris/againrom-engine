@@ -530,8 +530,9 @@ func TestReleaseModMissionGuestWaitsForAHeldGrant(t *testing.T) {
 	if got := modJoinSavedAddHero(t, raw); len(got) != 1 || got[0] != guestCompanion {
 		t.Fatalf("the town SAV holds AddHero %v, want the held grant", got)
 	}
-	if _, err := modItemReload(t, raw, true); err == nil {
-		t.Fatal("a town SAV with a waiting guest loaded without the mods")
+	unmodded, err := modItemReload(t, raw, true)
+	if rows := modLoadRows(t, err); !slices.ContainsFunc(rows, func(row ui.ModMismatchRow) bool { return row.Kind == ui.ModMismatchGuest && row.Mod == guestModID }) || unmodded.Town.guest != nil {
+		t.Fatalf("the missing guest's notice %+v, guest %+v", rows, unmodded.Town.guest)
 	}
 	store := SaveStore{Dir: t.TempDir()}
 	if err := os.WriteFile(filepath.Join(store.Dir, "town.sav"), raw, 0o644); err != nil {

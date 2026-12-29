@@ -37,6 +37,24 @@ func TestCursorInWindowSettingRoundTrips(t *testing.T) {
 	}
 }
 
+func TestStarterDefaultsPreserveLegacySaveFlag(t *testing.T) {
+	r := newRig(t, "[starter]\nlanguage = en\nclose-on-play = true\n[mods]\naccept-unmarked = true\n")
+	a := r.app()
+	onTab(a, 2)
+	for _, row := range a.layout() {
+		if row.text == "Load unmarked saves" {
+			t.Error("starter offers a switch for unconditional save loading")
+		}
+	}
+	for range 2 {
+		do(t, a, action{kind: aDefaults})
+	}
+	got := r.app().s
+	if got.CloseOnPlay || !got.AcceptUnmarked {
+		t.Fatalf("close-on-play = %v, accept-unmarked = %v", got.CloseOnPlay, got.AcceptUnmarked)
+	}
+}
+
 // The same edits give the same settings file through the pages as set directly on
 // the stored settings.
 func TestEditsThroughTheSettingsViewSaveTheSameFile(t *testing.T) {
@@ -64,7 +82,6 @@ func TestEditsThroughTheSettingsViewSaveTheSameFile(t *testing.T) {
 	onTab(a, 2)
 	do(t, a, action{kind: aCloseOnPlay})
 	enter(fAgainrom, "g.exe")
-	do(t, a, action{kind: aAcceptUnmarked})
 	if a.statusBad {
 		t.Fatalf("status %q", a.status)
 	}
@@ -77,7 +94,7 @@ func TestEditsThroughTheSettingsViewSaveTheSameFile(t *testing.T) {
 	s := loadSettings(f)
 	s.Sound, s.Volume, s.Movies, s.Video, s.Markers = soundOn, "42", false, video4x, true
 	s.Saves, s.Mission, s.Picker, s.Chicken = "sv", "7", true, true
-	s.Skill, s.Extra, s.CloseOnPlay, s.Againrom, s.AcceptUnmarked = "axe", "-x", true, "g.exe", true
+	s.Skill, s.Extra, s.CloseOnPlay, s.Againrom = "axe", "-x", true, "g.exe"
 	s.store(f)
 	if string(got) != string(f.Bytes()) {
 		t.Fatalf("saved file differs\n got:\n%s\nwant:\n%s", got, f.Bytes())

@@ -1,7 +1,6 @@
 package game
 
 import (
-	"errors"
 	"image"
 	"os"
 	"path/filepath"
@@ -58,8 +57,7 @@ func townModReload(t *testing.T, raw []byte, mods string) (*FrontEnd, error) {
 // The fixture mod on the install: East opens after mission 20, stands on the
 // world map at its stated point, and travel lands on its square drawn with
 // the mod's own pictures, offering mission 31. A town SAVE in East carries
-// the mod mark; a cold LOAD with the mod lands in East with its description,
-// and a LOAD without the mod refuses naming it.
+// the mod mark. LOAD needs the saved town to exist in the active campaign.
 func TestReleaseModTownOpensTravelsSavesAndLoads(t *testing.T) {
 	firstgame.SkipOnSecondGame(t)
 	mods := eastTownMods(t)
@@ -93,8 +91,8 @@ func TestReleaseModTownOpensTravelsSavesAndLoads(t *testing.T) {
 	if d := g.TownScreen().(*townScreen).townDescription(); d == nil || d.Town != "east" {
 		t.Fatal("the loaded screen does not compose from East's description")
 	}
-	if _, err := townModReload(t, raw, ""); err == nil || !errors.Is(err, ErrModMark) || !strings.Contains(err.Error(), "east-town") {
-		t.Fatalf("LOAD without the mod: %v, want a mod-mark refusal naming east-town", err)
+	if _, err := townModReload(t, raw, ""); err == nil || !strings.Contains(err.Error(), "save names town 2, which the campaign does not hold") {
+		t.Fatalf("missing town on LOAD, got %v", err)
 	}
 }
 
