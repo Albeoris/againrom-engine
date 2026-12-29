@@ -131,6 +131,10 @@ func TestEditorHostRefusalsAreInTheEditorsLanguage(t *testing.T) {
 					return s.CheckNewRecord(ui.InspectionNewRecord{Kind: ui.KindEnchantment, Values: []ui.InspectionFieldValue{{Key: "spell"}}}, "spell")
 				}, "editor.err.spellnone", nil},
 				{"authoring", func() error { _, err := s.AddItemRecipe(ui.KindUnit, 0, 1); return err }, "editor.err.recipepick", nil},
+				{"equipment", func() error {
+					_, err := s.SetField(ui.KindUnit, 0, "wear255", 0)
+					return err
+				}, "editor.err.wearslot", []any{255}},
 				{"groups", func() error { _, err := s.SetUnitsGroup(nil, -1); return err }, "editor.err.groupnumber", []any{-1, uint32(math.MaxUint32)}},
 				{"selection", func() error { _, _, err := s.CopyRecords(nil); return err }, "editor.err.copynone", nil},
 				{"workspace", func() error { _, err := s.SetWorkspaceField("pages", "page", "zzz"); return err }, "editor.err.pagename", []any{unitNamesPage, structureNamesPage}},
