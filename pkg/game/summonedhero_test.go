@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"againrom/internal/firstgame"
 	"againrom/pkg/data"
 	"againrom/pkg/ui"
 )
@@ -11,6 +12,7 @@ import (
 // A Humans creature made by "#summon hero" is a player character: it joins the
 // party, a LOAD keeps it there and the win takes it into the town.
 func TestASummonedHeroJoinsThePartyAndGoesIntoTown(t *testing.T) {
+	firstgame.SkipOnSecondGame(t)
 	f, a, _ := cheatReleaseApp(t, false)
 	name, _ := cheatSummonName(t, f, true)
 	cheatEnable(t, f, a)
