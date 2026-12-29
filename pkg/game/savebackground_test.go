@@ -54,3 +54,28 @@ func TestDialogWorkerWritesCapturedSave(t *testing.T) {
 		}
 	}
 }
+
+func TestDialogWorkerChecksTheDisplayedRow(t *testing.T) {
+	f := currentTrainingCity(t)
+	dir := t.TempDir()
+	seams := f.SaveDialogSeams(SaveStore{Dir: dir}, OriginalStore{})
+	req := ui.SaveRequest{Directory: dir, Name: "slot.sav", Format: ui.SaveSAV}
+	list := func() {
+		t.Helper()
+		if rows, err := seams.List(dir); err != nil || len(rows.Entries) != 1 {
+			t.Fatal("expected one listed save", rows, err)
+		}
+	}
+	writeScanSave(t, dir, req.Name, labelledSave(3, "First"), 0)
+	list()
+	writeScanSave(t, dir, req.Name, labelledSave(3, "Second"), 0)
+	seams.Warm(dir)
+	work, err := seams.Begin(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list()
+	if _, err := work(); err == nil || err.Error() != f.Words.Engine.Text("save.refused.changed") {
+		t.Fatal("a later scan replaced the displayed save", err)
+	}
+}
